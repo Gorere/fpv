@@ -256,7 +256,7 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (e.code === 'KeyR') respawn();
-  if (e.code === 'KeyF') viewmodel.inspectStart();
+  if (e.code === 'KeyQ') viewmodel.inspectStart();
   if (e.code === 'KeyM') {
     settings.volume = settings.volume > 0 ? 0 : 0.55;
     sfx.setVolume(settings.volume);

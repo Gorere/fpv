@@ -235,22 +235,28 @@ export class ViewModel {
     const bobTarget = grounded ? Math.sin(this.bobPhase) * Math.min(1, speed / 250) * 0.9 : 0;
     this.bob += (bobTarget - this.bob) * Math.min(1, dt * 12);
 
-    // инерция от мыши
-    const mdx = st.mdx || 0;
-    const mdy = st.mdy || 0;
-    this.swayX += (-mdx * 0.9 - this.swayX) * Math.min(1, dt * 10);
-    this.swayY += (-mdy * 0.7 - this.swayY) * Math.min(1, dt * 10);
+    // инерция от мыши: mdx/mdy — накопленные пиксели за кадр, поэтому жёстко
+    // ограничиваем: иначе при резком развороте вьюмодель уносит за экран
+    const clamp = (v, a) => (v > a ? a : v < -a ? -a : v);
+    const tx = -clamp((st.mdx || 0) * 0.012, 0.5);
+    const ty = -clamp((st.mdy || 0) * 0.009, 0.35);
+    this.swayX += (tx - this.swayX) * Math.min(1, dt * 12);
+    this.swayY += (ty - this.swayY) * Math.min(1, dt * 12);
 
     // присед
     const duckTarget = (st.duckFrac || 0) * -1.1;
     this.duck += (duckTarget - this.duck) * Math.min(1, dt * 10);
 
     this.root.position.set(
-      this.swayX * 1.4,
-      this.bob * 0.75 + this.springY * 0.5 + this.duck,
-      this.landKick * 1.6,
+      clamp(this.swayX * 1.2, 0.7),
+      clamp(this.bob * 0.75 + this.springY * 0.5 + this.duck, 1.6),
+      clamp(this.landKick * 1.2, 1.2),
     );
-    this.root.rotation.set(this.swayY * 0.05, this.swayX * 0.05, this.swayX * 0.06);
+    this.root.rotation.set(
+      clamp(this.swayY * 0.05, 0.035),
+      clamp(this.swayX * 0.05, 0.035),
+      clamp(this.swayX * 0.06, 0.04),
+    );
   }
 
   render(renderer) {
