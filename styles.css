@@ -560,3 +560,8 @@ input[type='checkbox'] {
   pointer-events: none;
   user-select: none;
 }
+
+#btnFs, #btnFs2 {
+  margin-top: 10px;
+  letter-spacing: .08em;
+}
