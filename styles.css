@@ -547,3 +547,16 @@ input[type='checkbox'] {
   overflow: auto;
   border-bottom: 2px solid #ff4d6a;
 }
+
+#build-tag {
+  position: fixed;
+  left: 10px;
+  bottom: 8px;
+  z-index: 50;
+  font: 10px/1 ui-monospace, Menlo, monospace;
+  letter-spacing: .06em;
+  color: #7f8c94;
+  opacity: .55;
+  pointer-events: none;
+  user-select: none;
+}
