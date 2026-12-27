@@ -9,6 +9,24 @@ import { Sfx } from './audio.js';
 import { skyEquirect } from './textures.js';
 
 const DEG = Math.PI / 180;
+
+/** localStorage может быть недоступен (песочница/iframe) — не роняем игру. */
+const store = {
+  get(key) {
+    try {
+      return window.localStorage.getItem(key);
+    } catch (err) {
+      return null;
+    }
+  },
+  set(key, value) {
+    try {
+      window.localStorage.setItem(key, value);
+    } catch (err) {
+      /* игнорируем: рекорд просто не сохранится между сессиями */
+    }
+  },
+};
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const lerp = (a, b, t) => a + (b - a) * t;
 
@@ -409,7 +427,7 @@ function addRecoil(variant) {
 
 // --------------------------------------------------------------- таймер
 const bestKey = 'bhoplab.best';
-let best = parseFloat(localStorage.getItem(bestKey) || '');
+let best = parseFloat(store.get(bestKey) || '');
 if (!Number.isFinite(best)) best = null;
 
 const run = { active: false, elapsed: 0, finished: false };
@@ -427,7 +445,7 @@ function finishRun() {
   run.finished = true;
   if (best === null || run.elapsed < best) {
     best = run.elapsed;
-    localStorage.setItem(bestKey, String(best));
+    store.set(bestKey, String(best));
     ui.bestVal.textContent = best.toFixed(3);
     toast(`НОВЫЙ РЕКОРД — ${best.toFixed(3)}`);
   } else {

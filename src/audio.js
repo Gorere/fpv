@@ -17,7 +17,12 @@ export class Sfx {
     }
     const Ctx = window.AudioContext || window.webkitAudioContext;
     if (!Ctx) return;
-    this.ctx = new Ctx();
+    try {
+      this.ctx = new Ctx();
+    } catch (err) {
+      this.ctx = null; // звука не будет, но игра работает
+      return;
+    }
     this.master = this.ctx.createGain();
     this.master.gain.value = this.volume;
     this.master.connect(this.ctx.destination);
