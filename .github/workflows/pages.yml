@@ -2,7 +2,7 @@ name: pages
 
 on:
   push:
-    branches: [arena/72de2d0e-fpv]
+    branches: [main, arena/72de2d0e-fpv]
   workflow_dispatch:
 
 permissions:
