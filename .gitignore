@@ -5,3 +5,4 @@ dist/
 .vite/
 tools/
 image-search/
+google_drive/
