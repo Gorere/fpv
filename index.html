@@ -3,12 +3,109 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="description" content="Аэрофронт — учебный 3D-симулятор FPV-дрона камикадзе: реалистичная физика, три типа боевой части, полигон с заброшенным зданием и лесополосой." />
-    <meta name="theme-color" content="#0a0b0c" />
-    <title>АЭРОФРОНТ — FPV-симулятор камикадзе | Полигон 04</title>
+    <meta name="theme-color" content="#0b0e10" />
+    <meta
+      name="description"
+      content="BHOP LAB — 3D-полигон для теста баннихопа с физикой движения CS2 и штык-ножом M9 от первого лица."
+    />
+    <title>BHOP LAB — полигон движения · M9</title>
+    <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
-    <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
+    <canvas id="game"></canvas>
+
+    <!-- эффект скорости -->
+    <div id="vig"></div>
+    <div id="grain"></div>
+
+    <!-- ------------------------------------------------------------ HUD -->
+    <div id="hud" class="hidden">
+      <div class="crosshair"><span></span></div>
+
+      <div class="panel speed">
+        <div class="speed-row">
+          <span id="speedVal" class="num">0</span>
+          <span class="unit">u/s</span>
+        </div>
+        <div class="bar"><div id="speedFill"></div></div>
+        <div class="sub">рекорд <b id="maxSpeed">0</b> u/s</div>
+      </div>
+
+      <div class="panel timer">
+        <div id="timerVal" class="num big">00.000</div>
+        <div class="sub">лучший <b id="bestVal">—</b></div>
+      </div>
+
+      <div class="panel streak" id="streakPanel">
+        <div class="streak-row"><span class="lbl">BHOP</span><span id="streakVal" class="num">0</span></div>
+        <div class="sub">прыжков <b id="jumpVal">0</b></div>
+      </div>
+
+      <div class="keys">
+        <span><b>WASD</b> движение</span>
+        <span><b>SPACE</b> прыжок</span>
+        <span><b>CTRL/C</b> присяд</span>
+        <span><b>ЛКМ</b> удар</span>
+        <span><b>F</b> осмотр</span>
+        <span><b>R</b> на старт</span>
+      </div>
+
+      <div id="fps"></div>
+      <div id="toast"></div>
+    </div>
+
+    <!-- ----------------------------------------------------------- меню -->
+    <div id="menu" class="overlay">
+      <div class="card">
+        <div class="tag">ПОЛИГОН ДВИЖЕНИЯ · CS2 MOVEMENT</div>
+        <h1>BHOP<span>LAB</span></h1>
+        <p class="lead">
+          3D-полигон для теста баннихопа: физика Source один в один, зажатый пробел даёт идеальные прыжки
+          без потери скорости. В руках — штык-нож M9.
+        </p>
+
+        <div class="grid">
+          <div class="ctl"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><span>движение</span></div>
+          <div class="ctl"><kbd class="wide">SPACE</kbd><span>прыжок · удерживай для автопрыжка</span></div>
+          <div class="ctl"><kbd class="wide">CTRL</kbd><kbd>C</kbd><span>присяд</span></div>
+          <div class="ctl"><kbd class="wide">ЛКМ</kbd><span>удар ножом</span></div>
+          <div class="ctl"><kbd>F</kbd><span>осмотр ножа</span></div>
+          <div class="ctl"><kbd>R</kbd><span>вернуться на старт</span></div>
+        </div>
+
+        <div class="settings">
+          <label class="row">
+            <span>Чувствительность</span>
+            <input id="sens" type="range" min="0.2" max="3" step="0.05" value="1" />
+            <output id="sensOut">1.00</output>
+          </label>
+          <label class="row">
+            <span>Громкость</span>
+            <input id="volume" type="range" min="0" max="1" step="0.05" value="0.55" />
+          </label>
+          <label class="row check">
+            <input id="autohop" type="checkbox" checked />
+            <span>Идеальный баннихоп на зажатом пробеле</span>
+          </label>
+        </div>
+
+        <button id="btnPlay" class="play">ВОЙТИ НА ПОЛИГОН</button>
+        <div class="foot">Клик захватывает мышь · ESC — пауза · нужна клавиатура<br><span class="warn">Если браузер закрывает вкладку на Ctrl+W — жми C вместо Ctrl</span></div>
+      </div>
+    </div>
+
+    <!-- ---------------------------------------------------------- пауза -->
+    <div id="pause" class="overlay hidden">
+      <div class="card small">
+        <div class="tag">ПАУЗА</div>
+        <h2>Передышка</h2>
+        <p class="lead small">Скорость и рекорд сохранятся. Возвращайся в игру или начни заезд заново.</p>
+        <button id="btnResume" class="play">ПРОДОЛЖИТЬ</button>
+        <button id="btnRestart" class="ghost">НА СТАРТ</button>
+        <div class="foot">ESC — пауза · R — на старт</div>
+      </div>
+    </div>
+
+    <script type="module" src="./src/main.js"></script>
   </body>
 </html>

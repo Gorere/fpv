@@ -1,0 +1,647 @@
+/**
+ * main.js — точка входа: рендер, ввод, фиксированный тик физики, HUD.
+ */
+import * as THREE from '../vendor/three.module.js';
+import { Player, TICK, TICK_RATE } from './physics.js';
+import { buildWorld } from './map.js';
+import { ViewModel } from './viewmodel.js';
+import { Sfx } from './audio.js';
+import { skyEquirect } from './textures.js';
+
+const DEG = Math.PI / 180;
+const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+const lerp = (a, b, t) => a + (b - a) * t;
+
+// --------------------------------------------------------------- рендерер
+const canvas = document.getElementById('game');
+const renderer = new THREE.WebGLRenderer({
+  canvas,
+  antialias: true,
+  powerPreference: 'high-performance',
+  stencil: false,
+});
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.02;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.autoClear = false;
+
+const scene = new THREE.Scene();
+const skyTex = skyEquirect();
+scene.background = skyTex;
+scene.backgroundIntensity = 0.95;
+scene.fog = new THREE.Fog(0x8fa6bb, 4200, 15000);
+
+const pmrem = new THREE.PMREMGenerator(renderer);
+pmrem.compileEquirectangularShader();
+const envRT = pmrem.fromEquirectangular(skyTex);
+scene.environment = envRT.texture;
+scene.environmentIntensity = 0.75;
+
+const camera = new THREE.PerspectiveCamera(90, window.innerWidth / window.innerHeight, 1, 40000);
+camera.rotation.order = 'YXZ';
+
+// ------------------------------------------------------------------ свет
+const hemi = new THREE.HemisphereLight(0xc4dcf7, 0x53504a, 1.5);
+scene.add(hemi);
+
+const sun = new THREE.DirectionalLight(0xffe8c6, 3.1);
+sun.position.set(-2400, 3400, 1800);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.camera.left = -5200;
+sun.shadow.camera.right = 5200;
+sun.shadow.camera.top = 5200;
+sun.shadow.camera.bottom = -5200;
+sun.shadow.camera.near = 200;
+sun.shadow.camera.far = 12000;
+sun.shadow.bias = -0.0012;
+sun.shadow.normalBias = 2.0;
+sun.shadow.camera.updateProjectionMatrix();
+scene.add(sun);
+scene.add(sun.target);
+
+const fill = new THREE.DirectionalLight(0x9dc4e8, 0.5);
+fill.position.set(2200, 1200, -2000);
+scene.add(fill);
+
+// ------------------------------------------------------------------ мир
+const world = buildWorld(scene);
+const player = new Player(world.spawn);
+const viewmodel = new ViewModel({ envMap: envRT.texture });
+viewmodel.resize(window.innerWidth / window.innerHeight);
+
+const sfx = new Sfx();
+
+// ------------------------------------------------------------------ ввод
+const keys = new Set();
+const settings = {
+  sens: 1.0,
+  autohop: true,
+  volume: 0.55,
+};
+let degPerPx = 0.11 * settings.sens;
+
+let yaw = world.spawn.yaw;
+let pitch = 0;
+let running = false;
+let started = false;
+let lockFailed = false; // iframe/браузер может запретить pointer lock — играем без него
+let mdxSway = 0;
+let mdySway = 0;
+
+const el = (id) => document.getElementById(id);
+const ui = {
+  menu: el('menu'),
+  pause: el('pause'),
+  hud: el('hud'),
+  speedVal: el('speedVal'),
+  maxSpeed: el('maxSpeed'),
+  speedFill: el('speedFill'),
+  timerVal: el('timerVal'),
+  bestVal: el('bestVal'),
+  streakVal: el('streakVal'),
+  jumpVal: el('jumpVal'),
+  streakPanel: el('streakPanel'),
+  vig: el('vig'),
+  fps: el('fps'),
+  toast: el('toast'),
+};
+
+function setRunning(v) {
+  running = v;
+  ui.hud.classList.toggle('hidden', !started);
+}
+
+/** Запрос захвата мыши с откатом на режим «без lock», если браузер/iframe запретил. */
+function tryLock() {
+  if (!canvas.requestPointerLock) {
+    onLockFail();
+    return;
+  }
+  try {
+    const res = canvas.requestPointerLock();
+    if (res && typeof res.catch === 'function') res.catch(onLockFail);
+  } catch (err) {
+    onLockFail();
+    return;
+  }
+  setTimeout(() => {
+    if (document.pointerLockElement !== canvas) onLockFail();
+  }, 500);
+}
+
+function onLockFail() {
+  if (document.pointerLockElement === canvas) return;
+  lockFailed = true;
+  if (!started) return;
+  ui.menu.classList.add('hidden');
+  ui.pause.classList.add('hidden');
+  ui.hud.classList.remove('hidden');
+  setRunning(true);
+  toast('Курсор не захвачен — просто води мышью');
+}
+
+function enterGame() {
+  sfx.init();
+  sfx.setVolume(settings.volume);
+  started = true;
+  ui.menu.classList.add('hidden');
+  ui.pause.classList.add('hidden');
+  ui.hud.classList.remove('hidden');
+  viewmodel.drawStart();
+  tryLock();
+}
+
+function showPause() {
+  if (!started) return;
+  keys.clear();
+  setRunning(false);
+  ui.pause.classList.remove('hidden');
+}
+
+function resumeGame() {
+  ui.pause.classList.add('hidden');
+  sfx.init();
+  if (lockFailed) {
+    setRunning(true);
+    ui.hud.classList.remove('hidden');
+  } else {
+    tryLock();
+  }
+}
+
+document.addEventListener('pointerlockchange', () => {
+  const locked = document.pointerLockElement === canvas;
+  if (locked) {
+    lockFailed = false;
+    setRunning(true);
+  } else if (started && !lockFailed) {
+    showPause();
+  }
+});
+
+document.addEventListener('pointerlockerror', () => onLockFail());
+
+el('btnPlay').addEventListener('click', enterGame);
+el('btnResume').addEventListener('click', resumeGame);
+el('btnRestart').addEventListener('click', () => {
+  respawn();
+  resumeGame();
+});
+
+const sensInput = el('sens');
+const sensOut = el('sensOut');
+sensInput.addEventListener('input', () => {
+  settings.sens = parseFloat(sensInput.value);
+  degPerPx = 0.11 * settings.sens;
+  sensOut.textContent = settings.sens.toFixed(2);
+});
+
+const autohopInput = el('autohop');
+autohopInput.addEventListener('change', () => {
+  settings.autohop = autohopInput.checked;
+});
+
+const volInput = el('volume');
+volInput.addEventListener('input', () => {
+  settings.volume = parseFloat(volInput.value);
+  sfx.setVolume(settings.volume);
+});
+
+function canLook() {
+  return document.pointerLockElement === canvas || (lockFailed && running);
+}
+
+document.addEventListener('mousemove', (e) => {
+  if (!canLook()) return;
+  const mx = e.movementX || 0;
+  const my = e.movementY || 0;
+  yaw -= mx * degPerPx * DEG;
+  pitch = clamp(pitch - my * degPerPx * DEG, -89 * DEG, 89 * DEG);
+  mdxSway += mx;
+  mdySway += my;
+});
+
+window.addEventListener('keydown', (e) => {
+  if (e.code === 'Space' || e.code === 'Tab' || e.code.startsWith('Arrow')) e.preventDefault();
+  if (keys.has(e.code)) return;
+  keys.add(e.code);
+
+  if (!started) return;
+  if (e.code === 'Escape' && lockFailed) {
+    showPause();
+    return;
+  }
+  if (e.code === 'KeyR') respawn();
+  if (e.code === 'KeyF') viewmodel.inspectStart();
+  if (e.code === 'KeyM') {
+    settings.volume = settings.volume > 0 ? 0 : 0.55;
+    sfx.setVolume(settings.volume);
+    if (volInput) volInput.value = String(settings.volume);
+    toast(settings.volume > 0 ? 'Звук вкл' : 'Звук выкл');
+  }
+});
+window.addEventListener('keyup', (e) => keys.delete(e.code));
+window.addEventListener('blur', () => keys.clear());
+
+canvas.addEventListener('mousedown', (e) => {
+  if (!canLook()) return;
+  if (e.button === 0) {
+    const variant = viewmodel.attackStart();
+    if (variant !== undefined) {
+      sfx.swoosh();
+      addRecoil(variant);
+    }
+  }
+});
+
+canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+function readCommand() {
+  let forward = 0;
+  let side = 0;
+  if (keys.has('KeyW') || keys.has('ArrowUp')) forward += 1;
+  if (keys.has('KeyS') || keys.has('ArrowDown')) forward -= 1;
+  if (keys.has('KeyD') || keys.has('ArrowRight')) side += 1;
+  if (keys.has('KeyA') || keys.has('ArrowLeft')) side -= 1;
+  return {
+    forward,
+    side,
+    jump: keys.has('Space'),
+    duck: keys.has('ControlLeft') || keys.has('ControlRight') || keys.has('KeyC'),
+    yaw,
+  };
+}
+
+// --------------------------------------------------------------- эффекты
+function makeSparkTexture() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g = c.getContext('2d');
+  const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  grad.addColorStop(0, 'rgba(255,255,255,1)');
+  grad.addColorStop(0.35, 'rgba(255,220,160,0.75)');
+  grad.addColorStop(1, 'rgba(255,140,40,0)');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 64, 64);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+class Sparks {
+  constructor(scene, max = 220) {
+    this.max = max;
+    this.pos = new Float32Array(max * 3);
+    this.col = new Float32Array(max * 3);
+    this.vel = new Float32Array(max * 3);
+    this.life = new Float32Array(max);
+    this.maxLife = new Float32Array(max);
+    this.cursor = 0;
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(this.pos, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(this.col, 3));
+    const mat = new THREE.PointsMaterial({
+      size: 5.5,
+      map: makeSparkTexture(),
+      vertexColors: true,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      sizeAttenuation: true,
+      opacity: 0.95,
+    });
+    this.points = new THREE.Points(geo, mat);
+    this.points.frustumCulled = false;
+    scene.add(this.points);
+  }
+
+  burst(origin, normal, count = 16) {
+    for (let i = 0; i < count; i++) {
+      const i3 = this.cursor * 3;
+      this.pos[i3] = origin.x + (Math.random() - 0.5) * 2;
+      this.pos[i3 + 1] = origin.y + (Math.random() - 0.5) * 2;
+      this.pos[i3 + 2] = origin.z + (Math.random() - 0.5) * 2;
+
+      const sp = 160 + Math.random() * 420;
+      const nx = normal ? normal.x : 0;
+      const ny = normal ? normal.y : 1;
+      const nz = normal ? normal.z : 0;
+      const dir = new THREE.Vector3(
+        nx + (Math.random() - 0.5) * 1.5,
+        ny + (Math.random() - 0.5) * 1.5,
+        nz + (Math.random() - 0.5) * 1.5
+      ).normalize();
+      this.vel[i3] = dir.x * sp;
+      this.vel[i3 + 1] = Math.abs(dir.y) * sp * 0.8 + 60;
+      this.vel[i3 + 2] = dir.z * sp;
+
+      this.col[i3] = 1.0;
+      this.col[i3 + 1] = 0.72 + Math.random() * 0.25;
+      this.col[i3 + 2] = 0.35 + Math.random() * 0.3;
+
+      const life = 0.24 + Math.random() * 0.4;
+      this.life[this.cursor] = life;
+      this.maxLife[this.cursor] = life;
+      this.cursor = (this.cursor + 1) % this.max;
+    }
+  }
+
+  update(dt) {
+    const g = 1500;
+    for (let i = 0; i < this.max; i++) {
+      if (this.life[i] <= 0) {
+        this.col[i * 3] = 0;
+        this.col[i * 3 + 1] = 0;
+        this.col[i * 3 + 2] = 0;
+        continue;
+      }
+      this.life[i] -= dt;
+      const i3 = i * 3;
+      this.vel[i3 + 1] -= g * dt;
+      this.pos[i3] += this.vel[i3] * dt;
+      this.pos[i3 + 1] += this.vel[i3 + 1] * dt;
+      this.pos[i3 + 2] += this.vel[i3 + 2] * dt;
+      const k = Math.max(0, this.life[i] / this.maxLife[i]);
+      this.col[i3] = k;
+      this.col[i3 + 1] = k * 0.7;
+      this.col[i3 + 2] = k * 0.3;
+    }
+    this.points.geometry.attributes.position.needsUpdate = true;
+    this.points.geometry.attributes.color.needsUpdate = true;
+  }
+}
+
+const sparks = new Sparks(scene);
+
+// ------------------------------------------------------- удар ножом: трасса
+const raycaster = new THREE.Raycaster();
+raycaster.far = 92;
+viewmodel.onStrike = () => {
+  const origin = new THREE.Vector3(camera.position.x, camera.position.y, camera.position.z);
+  const dir = new THREE.Vector3(0, 0, -1).applyEuler(new THREE.Euler(pitch, yaw, 0, 'YXZ'));
+  raycaster.set(origin, dir);
+  const hits = raycaster.intersectObjects(world.meshes, false);
+  if (hits.length) {
+    const hit = hits[0];
+    const n = hit.face ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld) : dir.clone().negate();
+    sparks.burst(hit.point, n, 18);
+    sfx.knifeHitConcrete();
+    cameraKick(-0.012, 0.006);
+  }
+};
+
+// camera kick
+let kickPitch = 0;
+let kickRoll = 0;
+function cameraKick(p, r) {
+  kickPitch += p;
+  kickRoll += r;
+}
+function addRecoil(variant) {
+  cameraKick(variant === 0 ? 0.008 : -0.006, variant === 0 ? -0.012 : 0.012);
+}
+
+// --------------------------------------------------------------- таймер
+const bestKey = 'bhoplab.best';
+let best = parseFloat(localStorage.getItem(bestKey) || '');
+if (!Number.isFinite(best)) best = null;
+
+const run = { active: false, elapsed: 0, finished: false };
+if (best !== null) ui.bestVal.textContent = best.toFixed(3);
+
+function startRun() {
+  run.active = true;
+  run.finished = false;
+  run.elapsed = 0;
+}
+
+function finishRun() {
+  if (!run.active || run.finished) return;
+  run.active = false;
+  run.finished = true;
+  if (best === null || run.elapsed < best) {
+    best = run.elapsed;
+    localStorage.setItem(bestKey, String(best));
+    ui.bestVal.textContent = best.toFixed(3);
+    toast(`НОВЫЙ РЕКОРД — ${best.toFixed(3)}`);
+  } else {
+    toast(`ФИНИШ ${run.elapsed.toFixed(3)}`);
+  }
+  sfx.finish();
+}
+
+let toastTimer = 0;
+function toast(text) {
+  ui.toast.textContent = text;
+  ui.toast.classList.add('show');
+  toastTimer = 1.8;
+}
+
+function inBox(p, box) {
+  return (
+    p.x >= box.min.x && p.x <= box.max.x && p.y >= box.min.y && p.y <= box.max.y && p.z >= box.min.z && p.z <= box.max.z
+  );
+}
+
+function respawn() {
+  player.reset(world.spawn);
+  yaw = world.spawn.yaw;
+  pitch = 0;
+  run.active = false;
+  run.finished = false;
+  run.elapsed = 0;
+  ui.timerVal.textContent = '00.000';
+  viewmodel.drawStart();
+  sfx.respawn();
+}
+
+// ------------------------------------------------------------ покачивание
+let bobPhase = 0;
+let stepDist = 0;
+let landKickPitch = 0;
+
+// ------------------------------------------------------------------ цикл
+let last = performance.now();
+let acc = 0;
+const MAX_STEPS = 12;
+const prevSnap = { x: player.pos.x, y: player.pos.y, z: player.pos.z, eye: player.eye };
+
+let fpsSmooth = 60;
+let hudTimer = 0;
+let elapsedTotal = 0;
+
+function stepPhysics() {
+  prevSnap.x = player.pos.x;
+  prevSnap.y = player.pos.y;
+  prevSnap.z = player.pos.z;
+  prevSnap.eye = player.eye;
+
+  const cmd = readCommand();
+  player.step(cmd, world, settings.autohop);
+
+  for (const ev of player.events) {
+    if (ev === 'jump') {
+      sfx.jump();
+      cameraKick(0.006, 0);
+    } else if (ev === 'land') {
+      const impact = clamp(player.lastLandSpeed / 420, 0.2, 1);
+      sfx.land(impact);
+      landKickPitch -= impact * 0.055;
+      if (impact > 0.5) cameraKick(0.006 * impact, 0.012 * impact);
+    } else if (ev === 'bhop') {
+      sfx.bhopTick();
+    }
+  }
+
+  // проверка падения ниже ямы
+  if (player.pos.y < world.fallLimit) {
+    respawn();
+    toast('В яму! R — вернуться на старт');
+  }
+}
+
+function updateCamera(dt, alpha) {
+  const px = lerp(prevSnap.x, player.pos.x, alpha);
+  const py = lerp(prevSnap.y, player.pos.y, alpha);
+  const pz = lerp(prevSnap.z, player.pos.z, alpha);
+  const eye = lerp(prevSnap.eye, player.eye, alpha);
+
+  const speedNorm = Math.min(1, player.speed / 250);
+  const grounded = player.onGround;
+
+  // шаги
+  if (grounded && player.speed > 30) {
+    stepDist += player.speed * dt;
+    if (stepDist > 118) {
+      stepDist = 0;
+      sfx.footstep(player.speed, player.ducked);
+    }
+    bobPhase += dt * (6.2 + speedNorm * 5.4);
+  } else {
+    stepDist = Math.min(stepDist, 80);
+    bobPhase += dt * 1.2;
+  }
+
+  const bob = grounded ? Math.sin(bobPhase) * 0.85 * speedNorm : Math.sin(bobPhase) * 0.25;
+  const swayBob = grounded ? Math.cos(bobPhase * 0.5) * 0.7 * speedNorm : 0;
+
+  // затухание толчков
+  landKickPitch *= Math.max(0, 1 - dt * 6.5);
+  kickPitch *= Math.max(0, 1 - dt * 9);
+  kickRoll *= Math.max(0, 1 - dt * 9);
+
+  const right = { x: Math.cos(yaw), z: -Math.sin(yaw) };
+  camera.position.set(px + right.x * swayBob, py + eye + bob, pz + right.z * swayBob);
+  camera.rotation.set(pitch + landKickPitch + kickPitch, yaw, kickRoll);
+
+  // FOV слегка растёт со скоростью — это ощущается как разгон
+  const targetFov = 90 + clamp((player.speed - 200) / 22, 0, 12);
+  camera.fov = lerp(camera.fov, targetFov, Math.min(1, dt * 4));
+  camera.updateProjectionMatrix();
+}
+
+function updateHud(dt) {
+  hudTimer += dt;
+  if (hudTimer < 0.06) return;
+  hudTimer = 0;
+
+  const speed = player.speed;
+  ui.speedVal.textContent = Math.round(speed).toString();
+  ui.maxSpeed.textContent = Math.round(player.maxSpeed).toString();
+  ui.speedFill.style.width = `${clamp((speed / 600) * 100, 0, 100)}%`;
+  ui.speedFill.classList.toggle('hot', speed > 320);
+
+  ui.streakVal.textContent = String(player.bhopStreak);
+  ui.streakPanel.classList.toggle('hot', player.bhopStreak >= 3);
+  ui.jumpVal.textContent = String(player.jumpCount);
+
+  if (run.active) {
+    ui.timerVal.textContent = run.elapsed.toFixed(3);
+  }
+
+  const vig = clamp((speed - 270) / 340, 0, 0.6);
+  ui.vig.style.opacity = vig.toFixed(3);
+
+  ui.fps.textContent = `${Math.round(fpsSmooth)} fps · ${TICK_RATE} tick`;
+
+  if (toastTimer > 0) {
+    toastTimer -= 0.06;
+    if (toastTimer <= 0) ui.toast.classList.remove('show');
+  }
+}
+
+function frame(now) {
+  requestAnimationFrame(frame);
+  const rawDt = (now - last) / 1000;
+  last = now;
+  const dt = Math.min(0.1, Math.max(0.0001, rawDt));
+  fpsSmooth = fpsSmooth * 0.9 + (1 / dt) * 0.1;
+
+  if (running) {
+    elapsedTotal += dt;
+    acc += dt;
+    let steps = 0;
+    while (acc >= TICK && steps < MAX_STEPS) {
+      stepPhysics();
+      acc -= TICK;
+      steps++;
+    }
+    if (steps === MAX_STEPS) acc = 0;
+
+    if (run.active) run.elapsed += dt;
+
+    // триггеры трассы
+    const center = { x: player.pos.x, y: player.pos.y + player.height * 0.5, z: player.pos.z };
+    if (inBox(center, world.triggers.start) && !run.active && !run.finished) startRun();
+    if (inBox(center, world.triggers.finish)) finishRun();
+  } else {
+    acc = 0;
+  }
+
+  const alpha = running ? clamp(acc / TICK, 0, 1) : 1;
+  updateCamera(dt, alpha);
+
+  // viewmodel
+  const st = {
+    speed: player.speed,
+    maxSpeed: player.maxSpeed,
+    onGround: player.onGround,
+    velY: player.vel.y,
+    duckFrac: player.duckFrac,
+    mdx: mdxSway,
+    mdy: mdySway,
+  };
+  viewmodel.update(dt, st);
+  mdxSway *= Math.max(0, 1 - dt * 14);
+  mdySway *= Math.max(0, 1 - dt * 14);
+
+  sparks.update(dt);
+  updateHud(dt);
+
+  renderer.clear();
+  renderer.render(scene, camera);
+  viewmodel.render(renderer);
+}
+
+// ---------------------------------------------------------------- ресайз
+function onResize() {
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  renderer.setSize(w, h);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  viewmodel.resize(w / h);
+}
+window.addEventListener('resize', onResize);
+
+// стартовые значения в меню
+sensOut.textContent = settings.sens.toFixed(2);
+ui.hud.classList.add('hidden');
+
+requestAnimationFrame(frame);
