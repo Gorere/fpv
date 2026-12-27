@@ -309,3 +309,46 @@ export function skyEquirect() {
 }
 
 export { TILE };
+
+/** Ромбовидное рифление рукояти (bump-карта для стали/пластика). */
+export function knurl(size = 512, rows = 18) {
+  const c = makeCanvas(size, size);
+  const g = c.getContext('2d');
+  const rand = prng(77);
+  g.fillStyle = '#808080';
+  g.fillRect(0, 0, size, size);
+  const cell = size / rows;
+  g.strokeStyle = 'rgba(255,255,255,0.55)';
+  g.lineWidth = 1.6;
+  for (let i = -rows; i < rows * 2; i++) {
+    g.beginPath();
+    g.moveTo(i * cell, 0);
+    g.lineTo(i * cell + size, size);
+    g.stroke();
+    g.beginPath();
+    g.moveTo(i * cell, size);
+    g.lineTo(i * cell + size, 0);
+    g.stroke();
+  }
+  // тень в «ячейках»
+  for (let y = 0; y < rows; y++) {
+    for (let x = 0; x < rows; x++) {
+      const cx = (x + 0.5) * cell;
+      const cy = (y + 0.5) * cell;
+      const grad = g.createRadialGradient(cx, cy, 0, cx, cy, cell * 0.5);
+      grad.addColorStop(0, 'rgba(40,40,40,0.5)');
+      grad.addColorStop(1, 'rgba(40,40,40,0)');
+      g.fillStyle = grad;
+      g.fillRect(cx - cell * 0.5, cy - cell * 0.5, cell, cell);
+    }
+  }
+  for (let i = 0; i < 2200; i++) {
+    g.fillStyle = `rgba(0,0,0,${rand() * 0.05})`;
+    g.fillRect(rand() * size, rand() * size, 1 + rand() * 3, 1 + rand() * 3);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(2, 3);
+  return tex;
+}
