@@ -531,3 +531,19 @@ input[type='checkbox'] {
   color: rgba(255, 190, 120, 0.55);
   letter-spacing: 0.06em;
 }
+
+#boot-error {
+  position: fixed;
+  inset: 0 0 auto 0;
+  z-index: 99999;
+  margin: 0;
+  padding: 14px 18px;
+  background: #7a1020;
+  color: #ffe9ec;
+  font: 13px/1.45 ui-monospace, "SF Mono", Menlo, monospace;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 60vh;
+  overflow: auto;
+  border-bottom: 2px solid #ff4d6a;
+}

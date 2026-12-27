@@ -12,6 +12,27 @@
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
+  <div id="boot-error" hidden></div>
+  <script>
+    // Показываем любую ошибку загрузки прямо на странице: в превью консоли нет.
+    (function () {
+      function show(msg) {
+        var el = document.getElementById('boot-error');
+        if (!el) return;
+        el.hidden = false;
+        el.textContent = 'ОШИБКА: ' + msg;
+      }
+      window.addEventListener('error', function (e) {
+        var f = (e.filename || '').split('/').pop();
+        show((e.message || 'сбой') + (f ? ' — ' + f + ':' + e.lineno + ':' + e.colno : ''));
+      });
+      window.addEventListener('unhandledrejection', function (e) {
+        var r = e.reason;
+        show('Promise: ' + ((r && (r.stack || r.message)) || r));
+      });
+      window.__bootError = show;
+    })();
+  </script>
     <canvas id="game"></canvas>
 
     <!-- эффект скорости -->
