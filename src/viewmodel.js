@@ -59,11 +59,9 @@ export class ViewModel {
     this.slashIndex = 0;
     this.onStrike = null;
 
-    // инерция
+    // покачивание и просадка (без инерции от взгляда)
     this.bobPhase = 0;
     this.bob = 0;
-    this.swayX = 0;
-    this.swayY = 0;
     this.springY = 0;
     this.springV = 0;
     this.landKick = 0;
@@ -235,28 +233,20 @@ export class ViewModel {
     const bobTarget = grounded ? Math.sin(this.bobPhase) * Math.min(1, speed / 250) * 0.9 : 0;
     this.bob += (bobTarget - this.bob) * Math.min(1, dt * 12);
 
-    // инерция от мыши: mdx/mdy — накопленные пиксели за кадр, поэтому жёстко
-    // ограничиваем: иначе при резком развороте вьюмодель уносит за экран
+    // Инерции от взгляда нет вообще: вьюмодель не смещается и не вращается
+    // при повороте камеры (руки должны стоять перед лицом).
     const clamp = (v, a) => (v > a ? a : v < -a ? -a : v);
-    const tx = -clamp((st.mdx || 0) * 0.012, 0.5);
-    const ty = -clamp((st.mdy || 0) * 0.009, 0.35);
-    this.swayX += (tx - this.swayX) * Math.min(1, dt * 12);
-    this.swayY += (ty - this.swayY) * Math.min(1, dt * 12);
 
     // присед
     const duckTarget = (st.duckFrac || 0) * -1.1;
     this.duck += (duckTarget - this.duck) * Math.min(1, dt * 10);
 
     this.root.position.set(
-      clamp(this.swayX * 1.2, 0.7),
+      0,
       clamp(this.bob * 0.75 + this.springY * 0.5 + this.duck, 1.6),
       clamp(this.landKick * 1.2, 1.2),
     );
-    this.root.rotation.set(
-      clamp(this.swayY * 0.05, 0.035),
-      clamp(this.swayX * 0.05, 0.035),
-      clamp(this.swayX * 0.06, 0.04),
-    );
+    this.root.rotation.set(0, 0, 0);
   }
 
   render(renderer) {
