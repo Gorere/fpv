@@ -179,7 +179,7 @@ export class ViewModel {
     const variant = this.slashIndex++ % 2;
     // режем быстрее, чем записано: в CS клип ускоряется под удар
     const name = variant === 0 ? 'midslash1' : 'midslash2';
-    if (!this._playOnce(name, { timeScale: 1.55, strikeFrac: 0.36 })) return undefined;
+    if (!this._playOnce(name, { timeScale: 1.55, strikeFrac: 0.5 })) return undefined;
     return variant;
   }
 
