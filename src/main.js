@@ -171,6 +171,7 @@ function enterGame() {
   ui.pause.classList.add('hidden');
   ui.hud.classList.remove('hidden');
   viewmodel.drawStart();
+  sfx.deploy();
   tryLock();
 }
 
@@ -271,7 +272,7 @@ canvas.addEventListener('mousedown', (e) => {
   if (e.button === 0) {
     const variant = viewmodel.attackStart();
     if (variant !== undefined) {
-      sfx.swoosh();
+      sfx.swoosh(variant);
       addRecoil(variant);
     }
   }
@@ -476,6 +477,7 @@ function respawn() {
   run.elapsed = 0;
   ui.timerVal.textContent = '00.000';
   viewmodel.drawStart();
+  sfx.deploy();
   sfx.respawn();
 }
 

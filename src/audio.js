@@ -1,6 +1,7 @@
 /**
- * audio.js — все звуки синтезируются на лету через WebAudio.
- * Ни одного внешнего файла: шаги, прыжок, приземление, свист клинка, удар о бетон.
+ * audio.js — звук через WebAudio.
+ * Клинок (доставание, взмах, удар) — настоящие сэмплы CS из vendor/sfx/;
+ * остальное синтезируется на лету. Если файлы не загрузились, играется синтез.
  */
 export class Sfx {
   constructor() {
@@ -8,6 +9,40 @@ export class Sfx {
     this.master = null;
     this.volume = 0.55;
     this.noise = null;
+    this.samples = {};
+  }
+
+  /** Подтягивает wav-сэмплы ножа; молча живёт без них. */
+  async loadSamples() {
+    const names = ['deploy', 'slash1', 'slash2', 'stab', 'hit1', 'hitwall1'];
+    await Promise.all(names.map(async (n) => {
+      try {
+        const res = await fetch(`vendor/sfx/${n}.wav`);
+        if (!res.ok) return;
+        const buf = await res.arrayBuffer();
+        this.samples[n] = await new Promise((ok, fail) => {
+          const p = this.ctx.decodeAudioData(buf, ok, fail);
+          if (p && p.then) p.then(ok, fail);
+        });
+      } catch (err) {
+        /* нет файла — останется синтез */
+      }
+    }));
+  }
+
+  /** Играет сэмпл, если он есть. Возвращает false, чтобы вызывающий сыграл синтез. */
+  _sample(name, gain = 1, rate = 1) {
+    const buf = this.samples[name];
+    if (!buf || !this.ctx) return false;
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.value = rate;
+    const g = this.ctx.createGain();
+    g.gain.value = gain;
+    src.connect(g);
+    g.connect(this.master);
+    src.start(0);
+    return true;
   }
 
   init() {
@@ -35,6 +70,7 @@ export class Sfx {
     this.noise = buf;
 
     this.startAmbience();
+    this.loadSamples();
   }
 
   setVolume(v) {
@@ -146,11 +182,20 @@ export class Sfx {
     this._tone({ f0: 1500, f1: 1250, dur: 0.05, type: 'triangle', gain: 0.045 });
   }
 
-  swoosh() {
+  swoosh(variant = 0) {
+    const name = variant % 2 === 0 ? 'slash1' : 'slash2';
+    if (this._sample(name, 0.75, 0.97 + Math.random() * 0.07)) return;
     this._noiseBurst({ dur: 0.22, type: 'bandpass', f0: 2100, f1: 380, q: 0.9, gain: 0.16 });
   }
 
+  /** Достаём нож. */
+  deploy() {
+    if (this._sample('deploy', 0.7)) return;
+    this._noiseBurst({ dur: 0.18, type: 'bandpass', f0: 900, f1: 2400, q: 1.1, gain: 0.1 });
+  }
+
   knifeHitConcrete() {
+    if (this._sample('hitwall1', 0.6, 0.95 + Math.random() * 0.1)) return;
     this._noiseBurst({ dur: 0.1, type: 'highpass', f0: 1800, f1: 700, q: 0.7, gain: 0.14 });
     this._tone({ f0: 2400, f1: 1500, dur: 0.09, type: 'triangle', gain: 0.07 });
     this._tone({ f0: 3200, f1: 2100, dur: 0.13, type: 'sine', gain: 0.05, delay: 0.005 });
