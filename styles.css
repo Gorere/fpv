@@ -531,3 +531,37 @@ input[type='checkbox'] {
   color: rgba(255, 190, 120, 0.55);
   letter-spacing: 0.06em;
 }
+
+#boot-error {
+  position: fixed;
+  inset: 0 0 auto 0;
+  z-index: 99999;
+  margin: 0;
+  padding: 14px 18px;
+  background: #7a1020;
+  color: #ffe9ec;
+  font: 13px/1.45 ui-monospace, "SF Mono", Menlo, monospace;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 60vh;
+  overflow: auto;
+  border-bottom: 2px solid #ff4d6a;
+}
+
+#build-tag {
+  position: fixed;
+  left: 10px;
+  bottom: 8px;
+  z-index: 50;
+  font: 10px/1 ui-monospace, Menlo, monospace;
+  letter-spacing: .06em;
+  color: #7f8c94;
+  opacity: .55;
+  pointer-events: none;
+  user-select: none;
+}
+
+#btnFs, #btnFs2 {
+  margin-top: 10px;
+  letter-spacing: .08em;
+}

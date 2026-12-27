@@ -108,6 +108,7 @@ let pitch = 0;
 let running = false;
 let started = false;
 let lockFailed = false; // iframe/браузер может запретить pointer lock — играем без него
+let lockGraceUntil = 0; // до этого времени события мыши после захвата игнорируем
 let mdxSway = 0;
 let mdySway = 0;
 
@@ -171,6 +172,7 @@ function enterGame() {
   ui.pause.classList.add('hidden');
   ui.hud.classList.remove('hidden');
   viewmodel.drawStart();
+  sfx.deploy();
   tryLock();
 }
 
@@ -196,6 +198,7 @@ document.addEventListener('pointerlockchange', () => {
   const locked = document.pointerLockElement === canvas;
   if (locked) {
     lockFailed = false;
+    lockGraceUntil = performance.now() + 180;
     setRunning(true);
   } else if (started && !lockFailed) {
     showPause();
@@ -204,12 +207,46 @@ document.addEventListener('pointerlockchange', () => {
 
 document.addEventListener('pointerlockerror', () => onLockFail());
 
+// ------------------------------------------------------------ полный экран
+function toggleFullscreen() {
+  const doc = document;
+  if (doc.fullscreenElement || doc.webkitFullscreenElement) {
+    (doc.exitFullscreen || doc.webkitExitFullscreen || (() => {})).call(doc);
+    return;
+  }
+  const rootEl = doc.documentElement;
+  const req = rootEl.requestFullscreen || rootEl.webkitRequestFullscreen;
+  if (!req) {
+    toast('Браузер не умеет полный экран');
+    return;
+  }
+  Promise.resolve(req.call(rootEl, { navigationUI: 'hide' })).catch(() => {
+    toast('Браузер не дал полный экран — попробуй F11');
+  });
+}
+
+document.addEventListener('fullscreenchange', () => {
+  const on = !!document.fullscreenElement;
+  const label = on ? 'СВЕРНУТЬ' : 'НА ВЕСЬ ЭКРАН';
+  for (const id of ['btnFs', 'btnFs2']) {
+    const b = document.getElementById(id);
+    if (b) b.textContent = label;
+  }
+  // при смене режима Chrome может сбросить захват курсора — возвращаем
+  if (running && !lockFailed && document.pointerLockElement !== canvas) tryLock();
+});
+
 el('btnPlay').addEventListener('click', enterGame);
 el('btnResume').addEventListener('click', resumeGame);
 el('btnRestart').addEventListener('click', () => {
   respawn();
   resumeGame();
 });
+
+for (const id of ['btnFs', 'btnFs2']) {
+  const b = document.getElementById(id);
+  if (b) b.addEventListener('click', toggleFullscreen);
+}
 
 const sensInput = el('sens');
 const sensOut = el('sensOut');
@@ -234,10 +271,22 @@ function canLook() {
   return document.pointerLockElement === canvas || (lockFailed && running);
 }
 
+// Браузер после захвата курсора присылает один-два события с гигантским
+// движением (скачок к центру экрана) — из-за них взгляд резко уводило в сторону.
+// Первые 180 мс после захвата игнорируем, а любое отдельное событие обрезаем.
+const MAX_EVENT_DELTA = 160;
+
+function saneDelta(v) {
+  if (!Number.isFinite(v)) return 0;
+  return v > MAX_EVENT_DELTA ? MAX_EVENT_DELTA : v < -MAX_EVENT_DELTA ? -MAX_EVENT_DELTA : v;
+}
+
 document.addEventListener('mousemove', (e) => {
-  if (!canLook()) return;
-  const mx = e.movementX || 0;
-  const my = e.movementY || 0;
+  if (!canLook() || document.hidden) return;
+  if (performance.now() < lockGraceUntil) return;
+  const mx = saneDelta(e.movementX);
+  const my = saneDelta(e.movementY);
+  if (!mx && !my) return;
   yaw -= mx * degPerPx * DEG;
   pitch = clamp(pitch - my * degPerPx * DEG, -89 * DEG, 89 * DEG);
   mdxSway += mx;
@@ -249,13 +298,19 @@ window.addEventListener('keydown', (e) => {
   if (keys.has(e.code)) return;
   keys.add(e.code);
 
+  // полный экран доступен и из меню
+  if (e.code === 'KeyF') {
+    toggleFullscreen();
+    if (!started) return;
+  }
+
   if (!started) return;
   if (e.code === 'Escape' && lockFailed) {
     showPause();
     return;
   }
   if (e.code === 'KeyR') respawn();
-  if (e.code === 'KeyF') viewmodel.inspectStart();
+  if (e.code === 'KeyQ') viewmodel.inspectStart();
   if (e.code === 'KeyM') {
     settings.volume = settings.volume > 0 ? 0 : 0.55;
     sfx.setVolume(settings.volume);
@@ -271,7 +326,7 @@ canvas.addEventListener('mousedown', (e) => {
   if (e.button === 0) {
     const variant = viewmodel.attackStart();
     if (variant !== undefined) {
-      sfx.swoosh();
+      sfx.swoosh(variant);
       addRecoil(variant);
     }
   }
@@ -476,6 +531,7 @@ function respawn() {
   run.elapsed = 0;
   ui.timerVal.textContent = '00.000';
   viewmodel.drawStart();
+  sfx.deploy();
   sfx.respawn();
 }
 
