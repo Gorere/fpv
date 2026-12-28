@@ -697,43 +697,54 @@ let aimLastHitAt = 0;
 let aimFlickTime = 0;
 
 const AIM_MIN_DIST = 380;
-const AIM_MIN_ANGLE = 0.14; // ~8°: цель всегда вне прицела, нужен флик
+const AIM_MIN_ANGLE = 0.1; // ~6°: цель всегда вне прицела, но флик короткий
+const AIM_MOVE_MIN = 90; // шар уезжает от прошлой точки не дальше этого
+const AIM_MOVE_MAX = 240;
+const clampNum = (v, a, b) => (v < a ? a : v > b ? b : v);
 
 function placeAimTarget() {
   if (!world.aim) return;
   const cam = camera.position;
   const fwd = new THREE.Vector3(0, 0, -1).applyEuler(new THREE.Euler(pitch, yaw, 0, 'YXZ'));
   const prev = aimBall.position.clone();
-  let best = null;
-  let bestScore = -Infinity;
+  const minY = world.aim.min.y;
+  const maxY = world.aim.max.y;
+  const minZ = world.aim.min.z;
+  const maxZ = world.aim.max.z;
 
-  for (let i = 0; i < 40; i++) {
-    // шар всегда в плоскости стены: гуляет только по прямоугольнику зоны
+  let best = null;
+  let bestAngle = -1;
+  for (let i = 0; i < 60; i++) {
+    // новая точка — рядом с прошлой, чтобы флик был коротким
+    const dir = Math.random() * Math.PI * 2;
+    const radius = AIM_MOVE_MIN + Math.random() * (AIM_MOVE_MAX - AIM_MOVE_MIN);
     const p = new THREE.Vector3(
       world.aim.x,
-      lerp(world.aim.min.y, world.aim.max.y, Math.random()),
-      lerp(world.aim.min.z, world.aim.max.z, Math.random()),
+      clampNum(prev.y + Math.sin(dir) * radius, minY, maxY),
+      clampNum(prev.z + Math.cos(dir) * radius, minZ, maxZ),
     );
+    if (p.distanceTo(prev) < AIM_MOVE_MIN * 0.5) continue;
+
     const toTarget = p.clone().sub(cam);
-    const dist = toTarget.length();
-    if (dist < AIM_MIN_DIST) continue;
+    if (toTarget.length() < AIM_MIN_DIST) continue;
     const angle = toTarget.normalize().angleTo(fwd);
-    if (angle < AIM_MIN_ANGLE) continue; // слишком близко к прицелу — не флик
-    // хотим и новый угол заметный, и от прошлой точки подальше
-    const moved = p.distanceTo(prev);
-    const score = angle * 3 + Math.min(moved, 900) / 900;
-    if (score > bestScore) {
-      bestScore = score;
+    if (angle < AIM_MIN_ANGLE) continue;
+    if (angle > bestAngle) {
+      bestAngle = angle;
       best = p;
     }
   }
+
+  // не нашлось «идеальной» — берём ближайшую точку в зоне рядом с прошлой
   if (!best) {
+    const dir = Math.random() * Math.PI * 2;
     best = new THREE.Vector3(
       world.aim.x,
-      lerp(world.aim.min.y, world.aim.max.y, Math.random()),
-      lerp(world.aim.min.z, world.aim.max.z, Math.random()),
+      clampNum(prev.y + Math.sin(dir) * AIM_MOVE_MAX, minY, maxY),
+      clampNum(prev.z + Math.cos(dir) * AIM_MOVE_MAX, minZ, maxZ),
     );
   }
+
   aimBall.position.copy(best);
   aimHalo.position.copy(best);
 }
