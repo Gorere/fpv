@@ -187,6 +187,24 @@ export class Sfx {
     this._tone({ f0: 120, f1: 48, dur: 0.16, gain: 0.18 * i });
   }
 
+  /** Щелчок по мишени: короткий восходящий блип. */
+  target() {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    const o = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    o.type = 'triangle';
+    o.frequency.setValueAtTime(760, t);
+    o.frequency.exponentialRampToValueAtTime(1720, t + 0.06);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.3, t + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.2);
+    o.connect(g);
+    g.connect(this.master);
+    o.start(t);
+    o.stop(t + 0.22);
+  }
+
   bhopTick() {
     this._tone({ f0: 1500, f1: 1250, dur: 0.05, type: 'triangle', gain: 0.045 });
   }

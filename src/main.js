@@ -160,6 +160,9 @@ const ui = {
   toast: el('toast'),
   ammoVal: el('ammoVal'),
   ammoSub: el('ammoSub'),
+  aimVal: el('aimVal'),
+  aimAcc: el('aimAcc'),
+  aimTime: el('aimTime'),
 };
 
 function setRunning(v) {
@@ -205,6 +208,7 @@ function enterGame() {
   ui.hud.classList.remove('hidden');
   viewmodel.drawStart();
   sfx.deploy();
+  placeAimTarget();
   updateAmmoUi();
   tryLock();
 }
@@ -449,11 +453,15 @@ function pullTrigger() {
   const isLast = mag === 1;
   if (!viewmodel.fire(isLast)) return;
   mag--;
+  aimShots++;
   nextShotAt = now + FIRE_DELAY;
   sfx.weapon('usp_fire', 0.9);
   // отдача: ствол уводит вверх, чуть в сторону
   cameraKick(-0.011 - Math.random() * 0.005, (Math.random() - 0.5) * 0.012);
+  const hitsBefore = aimHits;
   fireBullet();
+  if (aimHits === hitsBefore) aimStreak = 0;
+  updateAimUi();
   updateAmmoUi();
 }
 
@@ -645,6 +653,10 @@ function fireBullet() {
   const hits = shotRay.intersectObjects(targets, false);
   if (!hits.length) return;
   const hit = hits[0];
+  if (hit.object === aimBall) {
+    onAimHit(hit.point);
+    return; // по шару дырку не ставим
+  }
   const n = hit.face
     ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld).normalize()
     : dir.clone().negate();
@@ -652,6 +664,102 @@ function fireBullet() {
   sparks.burst(hit.point, n, 8);
   sfx.knifeHitConcrete();
 }
+
+
+// ------------------------------------------------- мишень для тренировки аима
+const aimBall = new THREE.Mesh(
+  new THREE.SphereGeometry(26, 22, 16),
+  new THREE.MeshStandardMaterial({
+    color: 0x2a1204,
+    emissive: new THREE.Color(0xff5a1e),
+    emissiveIntensity: 1.4,
+    roughness: 0.35,
+    metalness: 0.1,
+  }),
+);
+aimBall.frustumCulled = false;
+scene.add(aimBall);
+
+// ореол, чтобы цель читалась на фоне стены
+const aimHalo = new THREE.Mesh(
+  new THREE.SphereGeometry(40, 16, 12),
+  new THREE.MeshBasicMaterial({ color: 0xff7a1a, transparent: true, opacity: 0.12 }),
+);
+aimHalo.frustumCulled = false;
+aimHalo.raycast = () => {}; // по ореолу не цепляемся, только по шару
+scene.add(aimHalo);
+
+let aimHits = 0;
+let aimShots = 0;
+let aimStreak = 0;
+let aimBestStreak = 0;
+let aimLastHitAt = 0;
+let aimFlickTime = 0;
+
+const AIM_MIN_DIST = 380;
+const AIM_MIN_ANGLE = 0.14; // ~8°: цель всегда вне прицела, нужен флик
+
+function placeAimTarget() {
+  if (!world.aim) return;
+  const cam = camera.position;
+  const fwd = new THREE.Vector3(0, 0, -1).applyEuler(new THREE.Euler(pitch, yaw, 0, 'YXZ'));
+  const prev = aimBall.position.clone();
+  let best = null;
+  let bestScore = -Infinity;
+
+  for (let i = 0; i < 40; i++) {
+    const p = new THREE.Vector3(
+      lerp(world.aim.min.x, world.aim.max.x, Math.random()),
+      lerp(world.aim.min.y, world.aim.max.y, Math.random()),
+      lerp(world.aim.min.z, world.aim.max.z, Math.random()),
+    );
+    const toTarget = p.clone().sub(cam);
+    const dist = toTarget.length();
+    if (dist < AIM_MIN_DIST) continue;
+    const angle = toTarget.normalize().angleTo(fwd);
+    if (angle < AIM_MIN_ANGLE) continue; // слишком близко к прицелу — не флик
+    // хотим и новый угол заметный, и от прошлой точки подальше
+    const moved = p.distanceTo(prev);
+    const score = angle * 3 + Math.min(moved, 900) / 900;
+    if (score > bestScore) {
+      bestScore = score;
+      best = p;
+    }
+  }
+  if (!best) {
+    best = new THREE.Vector3(
+      lerp(world.aim.min.x, world.aim.max.x, Math.random()),
+      lerp(world.aim.min.y, world.aim.max.y, Math.random()),
+      lerp(world.aim.min.z, world.aim.max.z, Math.random()),
+    );
+  }
+  aimBall.position.copy(best);
+  aimHalo.position.copy(best);
+}
+
+function updateAimUi() {
+  if (!ui.aimVal) return;
+  ui.aimVal.textContent = String(aimHits);
+  const acc = aimShots ? Math.round((aimHits / aimShots) * 100) : 0;
+  ui.aimAcc.textContent = aimShots ? `${acc}%` : '—';
+  ui.aimTime.textContent = aimFlickTime ? `${aimFlickTime.toFixed(2)} с` : '—';
+}
+
+function onAimHit(point) {
+  aimHits++;
+  aimStreak++;
+  aimBestStreak = Math.max(aimBestStreak, aimStreak);
+  const now = performance.now();
+  if (aimLastHitAt) aimFlickTime = (now - aimLastHitAt) / 1000;
+  aimLastHitAt = now;
+  sparks.burst(point, new THREE.Vector3(0, 1, 0), 12);
+  sfx.target();
+  placeAimTarget(); // резкий перенос в новую точку
+  updateAimUi();
+}
+
+placeAimTarget();
+updateAimUi();
 
 // camera kick
 let kickPitch = 0;

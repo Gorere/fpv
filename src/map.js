@@ -604,6 +604,70 @@ export function buildWorld(scene) {
     name: 'void-floor',
   });
 
+
+  // ---------------------------------------------- тир для тренировки аима
+  // Площадка за спиной на спавне: стена-мишень и объём, в котором прыгает шар.
+  const aimBackX = S.startX - 1150;
+  const aimFrontX = S.startX + 40; // внахлёст со стартовой площадкой, без щели в полу
+  // пол
+  box({
+    x: (aimBackX + aimFrontX) / 2,
+    y: -S.platformThick,
+    z: 0,
+    w: aimFrontX - aimBackX,
+    h: S.platformThick,
+    d: 1800,
+    mat: mats.floor,
+    name: 'aim-floor',
+  });
+  // задняя стена и борта
+  box({ x: aimBackX, y: -60, z: 0, w: 110, h: 900, d: 1800, mat: mats.wall, name: 'aim-wall' });
+  for (const side of [-1, 1]) {
+    box({
+      x: (aimBackX + aimFrontX) / 2,
+      y: -60,
+      z: side * 900,
+      w: aimFrontX - aimBackX,
+      h: 900,
+      d: 90,
+      mat: mats.wall,
+      name: 'aim-side',
+    });
+  }
+  // неоновая рамка на стене — по ней видно зону мишени
+  for (const [y, h] of [[80, 8], [470, 8]]) {
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(10, h, 1560), mats.glow);
+    bar.position.set(aimBackX + 60, y, 0);
+    scene.add(bar);
+  }
+  for (const side of [-1, 1]) {
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(10, 400, 8), mats.glowRed);
+    bar.position.set(aimBackX + 60, 275, side * 780);
+    scene.add(bar);
+  }
+  // подпись
+  const aimTex = textPlate('AIM TRAINING', { size: 256, color: '#ffb23a', bg: '#140f0d' });
+  const aimSign = new THREE.Mesh(
+    new THREE.PlaneGeometry(900, 220),
+    new THREE.MeshStandardMaterial({
+      map: aimTex,
+      transparent: true,
+      emissive: new THREE.Color(0xffb23a),
+      emissiveIntensity: 1.1,
+      emissiveMap: aimTex,
+    }),
+  );
+  aimSign.position.set(aimBackX + 66, 600, 0);
+  aimSign.rotation.y = Math.PI / 2;
+  scene.add(aimSign);
+
+  // объём, по которому прыгает цель
+  const aim = {
+    min: { x: aimBackX + 180, y: 120, z: -660 },
+    max: { x: aimFrontX - 420, y: 430, z: 660 },
+    anchor: { x: aimFrontX - 120, y: 0, z: 0 },
+  };
+
   // ---------------------------------------------------------- триггеры
   const triggers = {
     start: {
@@ -624,6 +688,7 @@ export function buildWorld(scene) {
     eye: 64,
     pitY: S.pitY,
     fallLimit: S.pitY + 80,
+    aim,
     bounds: { xMin: S.startX, xMax: courseEnd, zHalf: 900, wallH: S.wallH, floorTop: 0, pitY: S.pitY },
     course: { startX: S.startX, endX: courseEnd, pads },
   };

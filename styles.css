@@ -102,6 +102,34 @@ body {
   letter-spacing: -0.02em;
 }
 
+/* аим-мишень */
+.aim {
+  right: 28px;
+  top: 44px;
+  min-width: 150px;
+  text-align: right;
+}
+
+.aim-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.aim-row .lbl {
+  font-size: 11px;
+  letter-spacing: 0.2em;
+  color: var(--muted);
+}
+
+.aim .num {
+  font-size: 30px;
+  line-height: 0.9;
+  color: var(--orange);
+  text-shadow: 0 0 18px rgba(255, 138, 62, 0.4);
+}
+
 /* патроны */
 .ammo {
   right: 28px;
