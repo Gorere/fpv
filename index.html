@@ -62,14 +62,24 @@
         <div class="sub">прыжков <b id="jumpVal">0</b></div>
       </div>
 
+      <div class="panel ammo" id="ammoPanel">
+        <div class="ammo-row">
+          <span id="ammoVal" class="num">12</span>
+          <span class="ammo-sep">/</span>
+          <span class="ammo-inf">∞</span>
+        </div>
+        <div class="sub" id="ammoSub">НОЖ M9</div>
+      </div>
+
       <div class="keys">
         <span><b>WASD</b> движение</span>
         <span><b>SPACE</b> прыжок</span>
         <span><b>CTRL/C</b> присяд</span>
-        <span><b>ЛКМ</b> удар</span>
-        <span><b>Q</b> осмотр</span>
+        <span><b>ЛКМ</b> удар / выстрел</span>
+        <span><b>Q</b> сменить оружие</span>
+        <span><b>R</b> перезарядка</span>
         <span><b>F</b> весь экран</span>
-        <span><b>R</b> на старт</span>
+        <span><b>K</b> на старт</span>
       </div>
 
       <div id="fps"></div>
@@ -83,17 +93,19 @@
         <h1>BHOP<span>LAB</span></h1>
         <p class="lead">
           3D-полигон для теста баннихопа: физика Source один в один, зажатый пробел даёт идеальные прыжки
-          без потери скорости. В руках — штык-нож M9.
+          без потери скорости. В руках — штык-нож M9 и USP-S: <b>Q</b> меняет оружие, <b>R</b> перезаряжает.
         </p>
 
         <div class="grid">
           <div class="ctl"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><span>движение</span></div>
           <div class="ctl"><kbd class="wide">SPACE</kbd><span>прыжок · удерживай для автопрыжка</span></div>
           <div class="ctl"><kbd class="wide">CTRL</kbd><kbd>C</kbd><span>присяд</span></div>
-          <div class="ctl"><kbd class="wide">ЛКМ</kbd><span>удар ножом</span></div>
-          <div class="ctl"><kbd>Q</kbd><span>осмотр ножа</span></div>
+          <div class="ctl"><kbd class="wide">ЛКМ</kbd><span>удар ножом · выстрел из USP-S</span></div>
+          <div class="ctl"><kbd>Q</kbd><span>сменить оружие (нож ↔ USP-S)</span></div>
+          <div class="ctl"><kbd>R</kbd><span>перезарядка (12 патронов)</span></div>
+          <div class="ctl"><kbd>V</kbd><span>осмотр ножа</span></div>
           <div class="ctl"><kbd>F</kbd><span>на весь экран</span></div>
-          <div class="ctl"><kbd>R</kbd><span>вернуться на старт</span></div>
+          <div class="ctl"><kbd>K</kbd><span>вернуться на старт</span></div>
         </div>
 
         <div class="settings">
@@ -131,7 +143,7 @@
       </div>
     </div>
 
-    <script type="module" src="./src/main.js?v=14"></script>
-    <div id="build-tag">v14 · Q осмотр · F экран</div>
+    <script type="module" src="./src/main.js?v=15"></script>
+    <div id="build-tag">v15 · Q оружие · F экран</div>
 </body>
 </html>

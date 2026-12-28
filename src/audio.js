@@ -14,7 +14,11 @@ export class Sfx {
 
   /** Подтягивает wav-сэмплы ножа; молча живёт без них. */
   async loadSamples() {
-    const names = ['deploy', 'slash1', 'slash2', 'stab', 'hit1', 'hitwall1'];
+    const names = [
+      'deploy', 'slash1', 'slash2', 'stab', 'hit1', 'hitwall1',
+      // USP-S: выстрел (с глушителем), доставание, перезарядка — всё из пака модели
+      'usp_fire', 'usp_draw', 'usp_clipout', 'usp_clipin', 'usp_slideback', 'usp_sliderelease',
+    ];
     await Promise.all(names.map(async (n) => {
       try {
         const res = await fetch(`vendor/sfx/${n}.wav`);
@@ -28,6 +32,11 @@ export class Sfx {
         /* нет файла — останется синтез */
       }
     }));
+  }
+
+  /** Сэмпл оружия по имени файла из vendor/sfx (usp_fire, usp_clipin, ...). */
+  weapon(name, gain = 1, rate = 1) {
+    return this._sample(name, gain, rate);
   }
 
   /** Играет сэмпл, если он есть. Возвращает false, чтобы вызывающий сыграл синтез. */

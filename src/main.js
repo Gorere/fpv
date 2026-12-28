@@ -117,6 +117,13 @@ let lockGraceUntil = 0; // до этого времени события мыш�
 let mdxSway = 0;
 let mdySway = 0;
 
+// --- оружие ---------------------------------------------------------------
+const MAG_SIZE = 12; // магазин USP-S
+const FIRE_DELAY = 150; // мс между выстрелами (~400 в/м, как у USP-S)
+let weapon = 'knife';
+let mag = MAG_SIZE;
+let nextShotAt = 0;
+
 const el = (id) => document.getElementById(id);
 const ui = {
   menu: el('menu'),
@@ -133,6 +140,8 @@ const ui = {
   vig: el('vig'),
   fps: el('fps'),
   toast: el('toast'),
+  ammoVal: el('ammoVal'),
+  ammoSub: el('ammoSub'),
 };
 
 function setRunning(v) {
@@ -178,6 +187,7 @@ function enterGame() {
   ui.hud.classList.remove('hidden');
   viewmodel.drawStart();
   sfx.deploy();
+  updateAmmoUi();
   tryLock();
 }
 
@@ -351,8 +361,10 @@ window.addEventListener('keydown', (e) => {
     showPause();
     return;
   }
-  if (e.code === 'KeyR') respawn();
-  if (e.code === 'KeyQ') viewmodel.inspectStart();
+  if (e.code === 'KeyK') respawn();
+  if (e.code === 'KeyQ') switchWeapon();
+  if (e.code === 'KeyV') viewmodel.inspectStart();
+  if (e.code === 'KeyR') startReload();
   if (e.code === 'KeyM') {
     settings.volume = settings.volume > 0 ? 0 : 0.55;
     sfx.setVolume(settings.volume);
@@ -365,16 +377,67 @@ window.addEventListener('blur', () => keys.clear());
 
 canvas.addEventListener('mousedown', (e) => {
   if (!canLook()) return;
-  if (e.button === 0) {
+  if (e.button === 0) pullTrigger();
+});
+
+canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+// ------------------------------------------------------------- оружие
+function updateAmmoUi() {
+  if (!ui.ammoVal) return;
+  if (weapon === 'usp') {
+    ui.ammoVal.textContent = String(mag);
+    ui.ammoVal.classList.toggle('empty', mag === 0);
+    ui.ammoSub.textContent = viewmodel.reloading ? 'ПЕРЕЗАРЯДКА' : 'USP-S';
+  } else {
+    ui.ammoVal.textContent = '—';
+    ui.ammoVal.classList.remove('empty');
+    ui.ammoSub.textContent = 'НОЖ M9';
+  }
+}
+
+function switchWeapon() {
+  if (!started) return;
+  const next = weapon === 'knife' ? 'usp' : 'knife';
+  if (!viewmodel.switchTo(next)) return;
+  weapon = next;
+  updateAmmoUi();
+  toast(next === 'usp' ? 'USP-S · 12 патронов' : 'Нож M9');
+}
+
+function startReload() {
+  if (weapon !== 'usp' || mag === MAG_SIZE || viewmodel.reloading) return;
+  if (viewmodel.reload()) {
+    sfx.weapon('usp_clipout', 0.5);
+    updateAmmoUi();
+  }
+}
+
+function pullTrigger() {
+  if (weapon !== 'usp') {
     const variant = viewmodel.attackStart();
     if (variant !== undefined) {
       sfx.swoosh(variant);
       addRecoil(variant);
     }
+    return;
   }
-});
-
-canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+  if (viewmodel.reloading) return;
+  const now = performance.now();
+  if (now < nextShotAt) return;
+  if (mag <= 0) {
+    startReload();
+    return;
+  }
+  const isLast = mag === 1;
+  if (!viewmodel.fire(isLast)) return;
+  mag--;
+  nextShotAt = now + FIRE_DELAY;
+  sfx.weapon('usp_fire', 0.9);
+  // отдача: ствол уводит вверх, чуть в сторону
+  cameraKick(-0.011 - Math.random() * 0.005, (Math.random() - 0.5) * 0.012);
+  updateAmmoUi();
+}
 
 function readCommand() {
   let forward = 0;
@@ -509,6 +572,14 @@ viewmodel.onStrike = () => {
     sfx.knifeHitConcrete();
     cameraKick(-0.012, 0.006);
   }
+};
+
+viewmodel.onSound = (name) => {
+  sfx.weapon(name, name === 'usp_fire' ? 0.9 : 0.8);
+};
+viewmodel.onReloadDone = () => {
+  mag = MAG_SIZE;
+  updateAmmoUi();
 };
 
 // camera kick
@@ -685,6 +756,8 @@ function updateHud(dt) {
   ui.vig.style.opacity = vig.toFixed(3);
 
   ui.fps.textContent = `${Math.round(fpsSmooth)} fps · ${TICK_RATE} tick`;
+
+  if (weapon === 'usp') updateAmmoUi();
 
   if (toastTimer > 0) {
     toastTimer -= 0.06;

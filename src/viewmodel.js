@@ -1,23 +1,56 @@
 /**
- * viewmodel.js — вьюмодель M9 из пака (Rage of Dionysus), от первого лица.
+ * viewmodel.js — вьюмодели от первого лица: нож M9 и USP-S.
  *
- * Модель и анимации не нарисованы руками: они сконвертированы из настоящей
- * модели CS:S/CS:GO (v_knife_t.mdl + .vvd + .dx90.vtx + .vtf) в
- * vendor/model/m9.glb скриптом tools/mdl2glb.py.
+ * Обе модели не нарисованы руками: они сконвертированы из настоящих моделей
+ * Source (mdl + vvd + dx90.vtx + vtf) в .glb скриптом tools/mdl2glb.py.
  *
- * Внутри — 51 кость, руки в перчатках CT и запечённые клипы:
- *   idle (270 кадров), draw, stab, stab_miss, midslash1, midslash2.
- * Здесь только проигрывание этих клипов + инерция/покачивание камеры.
+ *   vendor/model/m9.glb  — v_knife_t: 51 кость, клипы idle/draw/stab/stab_miss/
+ *                          midslash1/midslash2, руки в перчатках CT;
+ *   vendor/model/usp.glb — v_pist_usp: 44 кости, клипы idle/draw/reload/
+ *                          shoot1/shoot2/shoot3/shootlast (+ варианты без глушителя).
+ *
+ * Здесь только проигрывание клипов, переключение стволов и покачивание.
+ * Инерции от взгляда нет вовсе — модель стоит перед камерой намертво.
  */
 import * as THREE from '../vendor/three.module.js';
 import { GLTFLoader } from '../vendor/GLTFLoader.js';
 
-const MODEL_URL = new URL('../vendor/model/m9.glb', import.meta.url).href;
+const MODELS = {
+  knife: {
+    url: new URL('../vendor/model/m9.glb', import.meta.url).href,
+    // разворот из Source (+X вперёд) в камеру three (−Z вперёд) и посадка
+    basis: [0, Math.PI / 2, 0],
+    offset: [0, 0, 0],
+    swing: ['midslash1', 'midslash2'],
+    drawTimeScale: 1.1,
+    idle: 'idle',
+    draw: 'draw',
+  },
+  usp: {
+    url: new URL('../vendor/model/usp.glb', import.meta.url).href,
+    // у этой модели рука короче, чем у ножа: отодвигаем и поднимаем,
+    // иначе камера оказывается внутри рукава
+    basis: [0, Math.PI / 2, 0],
+    offset: [0, 0.5, -4],
+    // 25 кадров @ 23 fps = 1.09 с; в CS доставание пистолета быстрее
+    drawTimeScale: 1.25,
+    idle: 'idle',
+    draw: 'draw',
+    reload: 'reload',
+    reloadTimeScale: 1.35,
+    // доли длительности клипа перезарядки, где начинаются настоящие звуки
+    reloadCues: [
+      { t: 0.1, name: 'usp_clipout' },
+      { t: 0.52, name: 'usp_clipin' },
+      { t: 0.72, name: 'usp_slideback' },
+      { t: 0.86, name: 'usp_sliderelease' },
+    ],
+  },
+};
 
 export class ViewModel {
   constructor({ envMap = null } = {}) {
     this.scene = new THREE.Scene();
-    // 68 — как cl_viewmodel_fov в CS:GO/CS2
     this.camera = new THREE.PerspectiveCamera(68, 16 / 9, 0.05, 800);
     if (envMap) {
       this.scene.environment = envMap;
@@ -36,28 +69,27 @@ export class ViewModel {
     fill.position.set(6, -8, 6);
     this.scene.add(fill);
 
-    // root — покачивание/инерция в системе координат камеры,
-    // inside — разворот модели: в Source «вперёд» это +X, у камеры three это −Z.
-    this.root = new THREE.Group();
-    this.inside = new THREE.Group();
-    this.inside.rotation.y = Math.PI / 2;
-    this.root.add(this.inside);
-    this.scene.add(this.root);
+    this.world = new THREE.Group();
+    this.scene.add(this.world);
 
+    this.weapons = {};
+    this.order = ['knife', 'usp'];
+    this.current = 'knife';
     this.ready = false;
-    this.model = null;
-    this.mixer = null;
-    this.actions = {};
-    this.idle = null;
-    this.current = null;
-    this.currentName = null;
-    this.busy = false;
+    this.loaded = 0;
 
+    this.busy = false;
     this.actionT = 0;
     this.strikeAt = Infinity;
     this.struck = true;
     this.slashIndex = 0;
-    this.onStrike = null;
+    this.shotIndex = 0;
+    this.cues = [];
+
+    // колбэки наружу
+    this.onStrike = null; // нож попал в момент удара
+    this.onSound = null; // (имя сэмпла) — звук оружия
+    this.onReloadDone = null;
 
     // покачивание и просадка (без инерции от взгляда)
     this.bobPhase = 0;
@@ -69,91 +101,119 @@ export class ViewModel {
     this.prevVelY = 0;
     this.duck = 0;
 
-    this._load();
+    for (const name of this.order) this._load(name);
   }
 
   // ---------------------------------------------------------------- загрузка
-  _load() {
+  _load(name) {
     const loader = new GLTFLoader();
     loader.load(
-      MODEL_URL,
-      (gltf) => this._onLoad(gltf),
+      MODELS[name].url,
+      (gltf) => this._onLoad(name, gltf),
       undefined,
-      (err) => console.error('[viewmodel] не удалось загрузить vendor/model/m9.glb', err),
+      (err) => console.error(`[viewmodel] не удалось загрузить ${MODELS[name].url}`, err),
     );
   }
 
-  _onLoad(gltf) {
+  _onLoad(name, gltf) {
+    const holder = new THREE.Group(); // сюда пишется покачивание
+    const inside = new THREE.Group(); // разворот модели из Source в камеру three
+    const basis = MODELS[name].basis;
+    inside.rotation.set(basis[0], basis[1], basis[2]);
+    holder.add(inside);
+
     const model = gltf.scene;
     model.traverse((o) => {
       if (!o.isMesh) return;
-      o.frustumCulled = false; // скелет уходит за пределы bbox — не отсекаем
+      o.frustumCulled = false; // скелет уходит за bbox — не отсекаем
       o.castShadow = false;
       o.receiveShadow = false;
       const mats = Array.isArray(o.material) ? o.material : [o.material];
       for (const m of mats) {
         if (!m) continue;
-        m.metalness = 0.08;
-        m.roughness = 0.46;
+        m.metalness = name === 'knife' ? 0.08 : 0.16;
+        m.roughness = name === 'knife' ? 0.46 : 0.5;
         m.envMapIntensity = 0.85;
         m.side = THREE.FrontSide;
         m.needsUpdate = true;
       }
     });
+    inside.add(model);
+    holder.visible = false;
+    this.world.add(holder);
 
-    this.model = model;
-    this.inside.add(model);
-
-    this.mixer = new THREE.AnimationMixer(model);
-    this.durations = {};
+    const mixer = new THREE.AnimationMixer(model);
+    const actions = {};
+    const durations = {};
     for (const clip of gltf.animations) {
-      this.actions[clip.name] = this.mixer.clipAction(clip);
-      this.durations[clip.name] = clip.duration;
+      actions[clip.name] = mixer.clipAction(clip);
+      durations[clip.name] = clip.duration;
     }
-    this.mixer.addEventListener('finished', (e) => {
-      if (e.action !== this.idle) this._toIdle(0.22);
+
+    const cfg = MODELS[name];
+    const idle = actions[cfg.idle] || null;
+    if (idle) {
+      idle.reset();
+      idle.setLoop(THREE.LoopRepeat, Infinity);
+      idle.setEffectiveWeight(1);
+      idle.play();
+    }
+
+    const w = {
+      name,
+      cfg,
+      holder,
+      inside,
+      model,
+      mixer,
+      actions,
+      durations,
+      idle,
+      current: idle,
+      currentName: idle ? cfg.idle : null,
+      reloading: false,
+    };
+
+    mixer.addEventListener('finished', (e) => {
+      if (e.action === w.idle) return;
+      if (this.weapons[name] && this.current === name) this._toIdle(w);
+      else w.current = w.idle;
     });
 
-    this.idle = this.actions.idle || null;
-    if (this.idle) {
-      this.idle.reset();
-      this.idle.setLoop(THREE.LoopRepeat, Infinity);
-      this.idle.setEffectiveWeight(1);
-      this.idle.play();
-      this.current = this.idle;
-      this.currentName = 'idle';
-    }
+    this.weapons[name] = w;
+    this.loaded++;
 
-    this.ready = true;
-    this.drawStart();
+    if (name === this.current) {
+      holder.visible = true;
+      this.ready = true;
+      this._playOnce(w, cfg.draw, { timeScale: cfg.drawTimeScale, fade: 0.03 });
+      this.busy = true;
+    }
+  }
+
+  get active() {
+    return this.weapons[this.current] || null;
   }
 
   // ------------------------------------------------------------------ клипы
-  _fadeTo(action, fade = 0.1) {
-    if (!action || action === this.current) return;
-    action.enabled = true;
-    action.setEffectiveTimeScale(1);
-    action.setEffectiveWeight(1);
-    if (this.current) action.crossFadeFrom(this.current, fade, false);
-    action.play();
-    this.current = action;
-  }
-
-  _toIdle(fade = 0.2) {
-    if (!this.idle) return;
+  _toIdle(w, fade = 0.2) {
+    if (!w.idle) return;
     this.busy = false;
-    this.idle.reset();
-    this.idle.setLoop(THREE.LoopRepeat, Infinity);
-    this.idle.setEffectiveTimeScale(1);
-    this.idle.setEffectiveWeight(1);
-    this.idle.crossFadeFrom(this.current, fade, false);
-    this.idle.play();
-    this.current = this.idle;
-    this.currentName = 'idle';
+    if (w.reloading && this.onReloadDone) this.onReloadDone();
+    w.reloading = false;
+    w.idle.reset();
+    w.idle.setLoop(THREE.LoopRepeat, Infinity);
+    w.idle.setEffectiveTimeScale(1);
+    w.idle.setEffectiveWeight(1);
+    if (w.current && w.current !== w.idle) w.idle.crossFadeFrom(w.current, fade, false);
+    w.idle.play();
+    w.current = w.idle;
+    w.currentName = w.cfg.idle;
+    this.cues = [];
   }
 
-  _playOnce(name, { timeScale = 1, strikeFrac = 0, fade = 0.08 } = {}) {
-    const act = this.actions[name];
+  _playOnce(w, name, { timeScale = 1, strikeFrac = 0, fade = 0.08, cues = null } = {}) {
+    const act = w.actions[name];
     if (!act) return false;
     act.reset();
     act.setLoop(THREE.LoopOnce, 1);
@@ -161,36 +221,110 @@ export class ViewModel {
     act.setEffectiveTimeScale(timeScale);
     act.setEffectiveWeight(1);
     act.enabled = true;
-    this._fadeTo(act, fade);
-    this.busy = true;
-    this.currentName = name;
+    if (w.current && w.current !== act) act.crossFadeFrom(w.current, fade, false);
+    act.play();
+    w.current = act;
+    w.currentName = name;
+
+    const dur = act.getClip().duration / timeScale;
     this.actionT = 0;
-    const dur = act.getClip().duration;
-    this.strikeAt = strikeFrac > 0 ? (dur * strikeFrac) / timeScale : Infinity;
+    this.strikeAt = strikeFrac > 0 ? dur * strikeFrac : Infinity;
     this.struck = false;
+    this.cues = cues ? cues.map((c) => ({ at: c.t * dur, name: c.name, done: false })) : [];
     return true;
   }
 
   // ------------------------------------------------------------- управление
+  /** Переключение ствола: старый прячем, новый достаём клипом draw. */
+  switchTo(name) {
+    if (!this.ready || name === this.current) return false;
+    const next = this.weapons[name];
+    if (!next) return false;
+
+    const prev = this.weapons[this.current];
+    if (prev) {
+      prev.holder.visible = false;
+      prev.reloading = false;
+      prev.current = prev.idle;
+      prev.currentName = prev.cfg.idle;
+      if (prev.idle) {
+        prev.idle.reset();
+        prev.idle.setLoop(THREE.LoopRepeat, Infinity);
+        prev.idle.play();
+      }
+    }
+
+    next.holder.visible = true;
+    this.current = name;
+    this.cues = [];
+    if (next.idle) {
+      next.idle.reset();
+      next.idle.setLoop(THREE.LoopRepeat, Infinity);
+      next.idle.setEffectiveWeight(1);
+      next.idle.play();
+      next.current = next.idle;
+    }
+    this.busy = true;
+    this._playOnce(next, next.cfg.draw, { timeScale: next.cfg.drawTimeScale, fade: 0.03 });
+    if (this.onSound && name === 'usp') this.onSound('usp_draw');
+    return true;
+  }
+
   attackStart() {
-    if (!this.ready || this.busy) return undefined;
+    const w = this.active;
+    if (!this.ready || !w || this.busy) return undefined;
+    if (w.name !== 'knife') return undefined;
     const variant = this.slashIndex++ % 2;
-    // режем быстрее, чем записано: в CS клип ускоряется под удар
-    const name = variant === 0 ? 'midslash1' : 'midslash2';
-    if (!this._playOnce(name, { timeScale: 1.55, strikeFrac: 0.5 })) return undefined;
+    const name = w.cfg.swing[variant];
+    if (!this._playOnce(w, name, { timeScale: 1.55, strikeFrac: 0.5 })) return undefined;
+    this.busy = true;
     return variant;
   }
 
   inspectStart() {
-    if (!this.ready || this.busy) return;
-    // отдельного клипа «осмотр» в модели нет — берём настоящий draw (подъём
-    // ножа и разворот кисти), он читается как осмотр и не выдуман
-    this._playOnce('draw', { timeScale: 0.85, fade: 0.12 });
+    const w = this.active;
+    if (!this.ready || !w || this.busy || w.name !== 'knife') return;
+    this._playOnce(w, 'draw', { timeScale: 0.85, fade: 0.12 });
+    this.busy = true;
   }
 
   drawStart() {
-    if (!this.ready) return;
-    this._playOnce('draw', { timeScale: 1.1, fade: 0.05 });
+    const w = this.active;
+    if (!this.ready || !w) return;
+    this._playOnce(w, w.cfg.draw, { timeScale: w.cfg.drawTimeScale, fade: 0.05 });
+    this.busy = true;
+  }
+
+  /** Выстрел пистолета. isLast — последний патрон в магазине (затвор встаёт). */
+  fire(isLast = false) {
+    const w = this.active;
+    if (!this.ready || !w || w.name !== 'usp') return false;
+    if (w.reloading) return false;
+    const names = isLast ? ['shootlast'] : ['shoot1', 'shoot2', 'shoot3'];
+    const name = names[this.shotIndex++ % names.length];
+    // стрельбу не блокируем: следующий выстрел перебивает текущий клип
+    return this._playOnce(w, name, { timeScale: 2.6, fade: 0.02 });
+  }
+
+  reload() {
+    const w = this.active;
+    if (!this.ready || !w || w.name !== 'usp') return false;
+    if (w.reloading) return false;
+    const ok = this._playOnce(w, w.cfg.reload, {
+      timeScale: w.cfg.reloadTimeScale,
+      fade: 0.08,
+      cues: w.cfg.reloadCues,
+    });
+    if (ok) {
+      w.reloading = true;
+      this.busy = false; // перезарядка не мешает бежать и целиться
+    }
+    return ok;
+  }
+
+  get reloading() {
+    const w = this.active;
+    return !!(w && w.reloading);
   }
 
   resize(aspect) {
@@ -200,14 +334,20 @@ export class ViewModel {
 
   // ----------------------------------------------------------------- кадр
   update(dt, st = {}) {
-    if (!this.ready) return;
-    this.mixer.update(dt);
+    const w = this.active;
+    if (!this.ready || !w) return;
 
-    if (this.busy) {
-      this.actionT += dt;
-      if (!this.struck && this.actionT >= this.strikeAt) {
-        this.struck = true;
-        if (this.onStrike) this.onStrike();
+    w.mixer.update(dt);
+
+    this.actionT += dt;
+    if (!this.struck && this.actionT >= this.strikeAt) {
+      this.struck = true;
+      if (this.onStrike) this.onStrike();
+    }
+    for (const c of this.cues) {
+      if (!c.done && this.actionT >= c.at) {
+        c.done = true;
+        if (this.onSound) this.onSound(c.name);
       }
     }
 
@@ -235,18 +375,19 @@ export class ViewModel {
 
     // Инерции от взгляда нет вообще: вьюмодель не смещается и не вращается
     // при повороте камеры (руки должны стоять перед лицом).
-    const clamp = (v, a) => (v > a ? a : v < -a ? -a : v);
+    const clampv = (v, a) => (v > a ? a : v < -a ? -a : v);
 
     // присед
     const duckTarget = (st.duckFrac || 0) * -1.1;
     this.duck += (duckTarget - this.duck) * Math.min(1, dt * 10);
 
-    this.root.position.set(
-      0,
-      clamp(this.bob * 0.75 + this.springY * 0.5 + this.duck, 1.6),
-      clamp(this.landKick * 1.2, 1.2),
+    const off = w.cfg.offset || [0, 0, 0];
+    w.holder.position.set(
+      off[0],
+      off[1] + clampv(this.bob * 0.75 + this.springY * 0.5 + this.duck, 1.6),
+      off[2] + clampv(this.landKick * 1.2, 1.2),
     );
-    this.root.rotation.set(0, 0, 0);
+    w.holder.rotation.set(0, 0, 0);
   }
 
   render(renderer) {
