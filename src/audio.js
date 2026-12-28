@@ -14,7 +14,11 @@ export class Sfx {
 
   /** Подтягивает wav-сэмплы ножа; молча живёт без них. */
   async loadSamples() {
-    const names = ['deploy', 'slash1', 'slash2', 'stab', 'hit1', 'hitwall1'];
+    const names = [
+      'deploy', 'slash1', 'slash2', 'stab', 'hit1', 'hitwall1',
+      // USP-S: выстрел (с глушителем), доставание, перезарядка — всё из пака модели
+      'usp_fire', 'usp_draw', 'usp_clipout', 'usp_clipin', 'usp_slideback', 'usp_sliderelease',
+    ];
     await Promise.all(names.map(async (n) => {
       try {
         const res = await fetch(`vendor/sfx/${n}.wav`);
@@ -28,6 +32,11 @@ export class Sfx {
         /* нет файла — останется синтез */
       }
     }));
+  }
+
+  /** Сэмпл оружия по имени файла из vendor/sfx (usp_fire, usp_clipin, ...). */
+  weapon(name, gain = 1, rate = 1) {
+    return this._sample(name, gain, rate);
   }
 
   /** Играет сэмпл, если он есть. Возвращает false, чтобы вызывающий сыграл синтез. */
@@ -176,6 +185,24 @@ export class Sfx {
     const i = Math.max(0.15, Math.min(1, impact));
     this._noiseBurst({ dur: 0.13, type: 'lowpass', f0: 620, f1: 150, q: 0.9, gain: 0.16 * i });
     this._tone({ f0: 120, f1: 48, dur: 0.16, gain: 0.18 * i });
+  }
+
+  /** Щелчок по мишени: короткий восходящий блип. */
+  target() {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    const o = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    o.type = 'triangle';
+    o.frequency.setValueAtTime(760, t);
+    o.frequency.exponentialRampToValueAtTime(1720, t + 0.06);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.3, t + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.2);
+    o.connect(g);
+    g.connect(this.master);
+    o.start(t);
+    o.stop(t + 0.22);
   }
 
   bhopTick() {

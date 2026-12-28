@@ -1,0 +1,35 @@
+name: fetch-model
+
+on:
+  push:
+    paths: ['.trigger-fetch']
+
+permissions:
+  contents: write
+
+jobs:
+  get:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: скачать по публичной ссылке
+        run: |
+          set -euo pipefail
+          PK=$(python3 -c "import urllib.parse,sys;print(urllib.parse.quote(sys.argv[1],safe=''))" "https://disk.yandex.ru/d/US2frxx8H2LtWA")
+          INFO=$(curl -sS "https://cloud-api.yandex.net/v1/disk/public/resources?public_key=$PK")
+          echo "$INFO" | head -c 600; echo
+          HREF=$(curl -sS "https://cloud-api.yandex.net/v1/disk/public/resources/download?public_key=$PK" | python3 -c "import json,sys;print(json.load(sys.stdin).get('href',''))")
+          test -n "$HREF" || { echo "нет ссылки на скачивание"; exit 1; }
+          curl -L --fail -o incoming.bin "$HREF"
+          ls -la incoming.bin
+          file incoming.bin || true
+      - name: вернуть архив через git
+        run: |
+          set -euo pipefail
+          mkdir -p assets/incoming
+          cp incoming.bin assets/incoming/usp.bin
+          git config user.name "arena-agent"
+          git config user.email "agent@users.noreply.github.com"
+          git add -f assets/incoming/usp.bin
+          git commit -m "входящий архив USP (временный коммит раннера)" || echo "нечего коммитить"
+          git push origin HEAD:${{ github.ref_name }}

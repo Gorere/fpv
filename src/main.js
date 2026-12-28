@@ -6,7 +6,11 @@ import { Player, TICK, TICK_RATE } from './physics.js';
 import { buildWorld } from './map.js';
 import { ViewModel } from './viewmodel.js';
 import { Sfx } from './audio.js';
-import { skyEquirect } from './textures.js';
+import { skyEquirect, bulletHole } from './textures.js';
+import { EffectComposer } from '../vendor/postprocessing/EffectComposer.js';
+import { RenderPass } from '../vendor/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from '../vendor/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from '../vendor/postprocessing/OutputPass.js';
 
 const DEG = Math.PI / 180;
 
@@ -42,7 +46,7 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.02;
+renderer.toneMappingExposure = 1.0;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.autoClear = false;
@@ -50,41 +54,60 @@ renderer.autoClear = false;
 const scene = new THREE.Scene();
 const skyTex = skyEquirect();
 scene.background = skyTex;
-scene.backgroundIntensity = 0.95;
-scene.fog = new THREE.Fog(0x8fa6bb, 4200, 15000);
+scene.backgroundIntensity = 1.0;
+scene.fog = new THREE.Fog(0x171320, 2200, 11500);
 
 const pmrem = new THREE.PMREMGenerator(renderer);
 pmrem.compileEquirectangularShader();
 const envRT = pmrem.fromEquirectangular(skyTex);
 scene.environment = envRT.texture;
-scene.environmentIntensity = 0.75;
+scene.environmentIntensity = 0.4;
 
 const camera = new THREE.PerspectiveCamera(90, window.innerWidth / window.innerHeight, 1, 40000);
 camera.rotation.order = 'YXZ';
 
+// --- постобработка: свечение неона, солнца и вспышек
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene, camera));
+const bloom = new UnrealBloomPass(
+  new THREE.Vector2(window.innerWidth, window.innerHeight),
+  0.26, // сила
+  0.68, // радиус
+  0.7, // порог: в свечение попадает только яркое
+);
+composer.addPass(bloom);
+composer.addPass(new OutputPass());
+
 // ------------------------------------------------------------------ свет
-const hemi = new THREE.HemisphereLight(0xc4dcf7, 0x53504a, 1.5);
+const hemi = new THREE.HemisphereLight(0x2a3a5e, 0x1a1410, 0.6);
 scene.add(hemi);
 
-const sun = new THREE.DirectionalLight(0xffe8c6, 3.1);
+// луна вместо солнца: холодный свет, длинные тени
+const sun = new THREE.DirectionalLight(0xbfd4ff, 1.5);
 sun.position.set(-2400, 3400, 1800);
 sun.castShadow = true;
-sun.shadow.mapSize.set(2048, 2048);
-sun.shadow.camera.left = -5200;
-sun.shadow.camera.right = 5200;
-sun.shadow.camera.top = 5200;
-sun.shadow.camera.bottom = -5200;
-sun.shadow.camera.near = 200;
-sun.shadow.camera.far = 12000;
-sun.shadow.bias = -0.0012;
-sun.shadow.normalBias = 2.0;
+sun.shadow.mapSize.set(3072, 3072);
+sun.shadow.camera.left = -3600;
+sun.shadow.camera.right = 3600;
+sun.shadow.camera.top = 3600;
+sun.shadow.camera.bottom = -3600;
+sun.shadow.camera.near = 400;
+sun.shadow.camera.far = 9000;
+sun.shadow.bias = -0.0007;
+sun.shadow.normalBias = 1.4;
 sun.shadow.camera.updateProjectionMatrix();
 scene.add(sun);
 scene.add(sun.target);
 
-const fill = new THREE.DirectionalLight(0x9dc4e8, 0.5);
+// тёплое зарево города с противоположной стороны
+const fill = new THREE.DirectionalLight(0xff9a4a, 0.85);
 fill.position.set(2200, 1200, -2000);
 scene.add(fill);
+
+// холодный контровой свет с противоположной стороны — отбивает силуэты от фона
+const rim = new THREE.DirectionalLight(0x7fb0ff, 0.55);
+rim.position.set(2600, 900, 2400);
+scene.add(rim);
 
 // ------------------------------------------------------------------ мир
 const world = buildWorld(scene);
@@ -112,6 +135,13 @@ let lockGraceUntil = 0; // до этого времени события мыш�
 let mdxSway = 0;
 let mdySway = 0;
 
+// --- оружие ---------------------------------------------------------------
+const MAG_SIZE = 12; // магазин USP-S
+const FIRE_DELAY = 150; // мс между выстрелами (~400 в/м, как у USP-S)
+let weapon = 'knife';
+let mag = MAG_SIZE;
+let nextShotAt = 0;
+
 const el = (id) => document.getElementById(id);
 const ui = {
   menu: el('menu'),
@@ -128,6 +158,11 @@ const ui = {
   vig: el('vig'),
   fps: el('fps'),
   toast: el('toast'),
+  ammoVal: el('ammoVal'),
+  ammoSub: el('ammoSub'),
+  aimVal: el('aimVal'),
+  aimAcc: el('aimAcc'),
+  aimTime: el('aimTime'),
 };
 
 function setRunning(v) {
@@ -173,6 +208,8 @@ function enterGame() {
   ui.hud.classList.remove('hidden');
   viewmodel.drawStart();
   sfx.deploy();
+  placeAimTarget();
+  updateAmmoUi();
   tryLock();
 }
 
@@ -198,9 +235,11 @@ document.addEventListener('pointerlockchange', () => {
   const locked = document.pointerLockElement === canvas;
   if (locked) {
     lockFailed = false;
-    lockGraceUntil = performance.now() + 180;
+    lockGraceUntil = performance.now() + 200;
+    resetLookBuffer();
     setRunning(true);
   } else if (started && !lockFailed) {
+    resetLookBuffer();
     showPause();
   }
 });
@@ -271,27 +310,62 @@ function canLook() {
   return document.pointerLockElement === canvas || (lockFailed && running);
 }
 
-// Браузер после захвата курсора присылает один-два события с гигантским
-// движением (скачок к центру экрана) — из-за них взгляд резко уводило в сторону.
-// Первые 180 мс после захвата игнорируем, а любое отдельное событие обрезаем.
-const MAX_EVENT_DELTA = 160;
+// --- обработка мыши -------------------------------------------------------
+// Проблема, которую лечим: после захвата курсора браузер присылает события с
+// огромным movementX/Y (скачок к центру экрана), а при подвисаниях — пачку
+// событий сразу. Из-за этого камеру «разрывало». Теперь:
+//   1) дельты складываются в буфер и применяются один раз за кадр;
+//   2) одиночные выбросы отбрасываются по медиане последних событий;
+//   3) после захвата курсора 200 мс движения игнорируются.
+let pendDX = 0;
+let pendDY = 0;
+const recentMoves = [];
 
-function saneDelta(v) {
-  if (!Number.isFinite(v)) return 0;
-  return v > MAX_EVENT_DELTA ? MAX_EVENT_DELTA : v < -MAX_EVENT_DELTA ? -MAX_EVENT_DELTA : v;
+function median(arr) {
+  if (!arr.length) return 0;
+  const a = arr.slice().sort((x, y) => x - y);
+  return a[a.length >> 1];
 }
 
 document.addEventListener('mousemove', (e) => {
   if (!canLook() || document.hidden) return;
   if (performance.now() < lockGraceUntil) return;
-  const mx = saneDelta(e.movementX);
-  const my = saneDelta(e.movementY);
+  const mx = e.movementX || 0;
+  const my = e.movementY || 0;
   if (!mx && !my) return;
-  yaw -= mx * degPerPx * DEG;
-  pitch = clamp(pitch - my * degPerPx * DEG, -89 * DEG, 89 * DEG);
-  mdxSway += mx;
-  mdySway += my;
+
+  const mag = Math.abs(mx) + Math.abs(my);
+  const med = median(recentMoves);
+  // выброс: резко больше и обычного движения, и медианы последних событий
+  if (mag > 220 && mag > med * 8) return;
+  recentMoves.push(mag);
+  if (recentMoves.length > 15) recentMoves.shift();
+
+  pendDX += mx;
+  pendDY += my;
 });
+
+function consumeLook() {
+  if (!pendDX && !pendDY) return;
+  // страховка: за кадр поворачиваем не больше, чем на 45° — иначе это сбой
+  const maxPx = 45 / (degPerPx || 1);
+  let dx = pendDX;
+  let dy = pendDY;
+  pendDX = 0;
+  pendDY = 0;
+  dx = clamp(dx, -maxPx, maxPx);
+  dy = clamp(dy, -maxPx, maxPx);
+  yaw -= dx * degPerPx * DEG;
+  pitch = clamp(pitch - dy * degPerPx * DEG, -89 * DEG, 89 * DEG);
+  mdxSway += dx;
+  mdySway += dy;
+}
+
+function resetLookBuffer() {
+  pendDX = 0;
+  pendDY = 0;
+  recentMoves.length = 0;
+}
 
 window.addEventListener('keydown', (e) => {
   if (e.code === 'Space' || e.code === 'Tab' || e.code.startsWith('Arrow')) e.preventDefault();
@@ -299,7 +373,7 @@ window.addEventListener('keydown', (e) => {
   keys.add(e.code);
 
   // полный экран доступен и из меню
-  if (e.code === 'KeyF') {
+  if (e.code === 'Enter') {
     toggleFullscreen();
     if (!started) return;
   }
@@ -309,8 +383,9 @@ window.addEventListener('keydown', (e) => {
     showPause();
     return;
   }
-  if (e.code === 'KeyR') respawn();
-  if (e.code === 'KeyQ') viewmodel.inspectStart();
+  if (e.code === 'KeyK') respawn();
+  if (e.code === 'KeyQ') switchWeapon();
+  if (e.code === 'KeyR') startReload();
   if (e.code === 'KeyM') {
     settings.volume = settings.volume > 0 ? 0 : 0.55;
     sfx.setVolume(settings.volume);
@@ -323,16 +398,72 @@ window.addEventListener('blur', () => keys.clear());
 
 canvas.addEventListener('mousedown', (e) => {
   if (!canLook()) return;
-  if (e.button === 0) {
+  if (e.button === 0) pullTrigger();
+});
+
+canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+// ------------------------------------------------------------- оружие
+function updateAmmoUi() {
+  if (!ui.ammoVal) return;
+  if (weapon === 'usp') {
+    ui.ammoVal.textContent = String(mag);
+    ui.ammoVal.classList.toggle('empty', mag === 0);
+    ui.ammoSub.textContent = viewmodel.reloading ? 'ПЕРЕЗАРЯДКА' : 'USP-S';
+  } else {
+    ui.ammoVal.textContent = '—';
+    ui.ammoVal.classList.remove('empty');
+    ui.ammoSub.textContent = 'НОЖ M9';
+  }
+}
+
+function switchWeapon() {
+  if (!started) return;
+  const next = weapon === 'knife' ? 'usp' : 'knife';
+  if (!viewmodel.switchTo(next)) return;
+  weapon = next;
+  updateAmmoUi();
+  toast(next === 'usp' ? 'USP-S · 12 патронов' : 'Нож M9');
+}
+
+function startReload() {
+  if (weapon !== 'usp' || mag === MAG_SIZE || viewmodel.reloading) return;
+  if (viewmodel.reload()) {
+    sfx.weapon('usp_clipout', 0.5);
+    updateAmmoUi();
+  }
+}
+
+function pullTrigger() {
+  if (weapon !== 'usp') {
     const variant = viewmodel.attackStart();
     if (variant !== undefined) {
       sfx.swoosh(variant);
       addRecoil(variant);
     }
+    return;
   }
-});
-
-canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+  if (viewmodel.reloading) return;
+  const now = performance.now();
+  if (now < nextShotAt) return;
+  if (mag <= 0) {
+    startReload();
+    return;
+  }
+  const isLast = mag === 1;
+  if (!viewmodel.fire(isLast)) return;
+  mag--;
+  aimShots++;
+  nextShotAt = now + FIRE_DELAY;
+  sfx.weapon('usp_fire', 0.9);
+  // отдача: ствол уводит вверх, чуть в сторону
+  cameraKick(-0.011 - Math.random() * 0.005, (Math.random() - 0.5) * 0.012);
+  const hitsBefore = aimHits;
+  fireBullet();
+  if (aimHits === hitsBefore) aimStreak = 0;
+  updateAimUi();
+  updateAmmoUi();
+}
 
 function readCommand() {
   let forward = 0;
@@ -468,6 +599,179 @@ viewmodel.onStrike = () => {
     cameraKick(-0.012, 0.006);
   }
 };
+
+viewmodel.onSound = (name) => {
+  sfx.weapon(name, name === 'usp_fire' ? 0.9 : 0.8);
+};
+viewmodel.onReloadDone = () => {
+  mag = MAG_SIZE;
+  updateAmmoUi();
+};
+
+// ------------------------------------------------------ следы от пуль
+const holeTex = bulletHole();
+const holeMat = new THREE.MeshBasicMaterial({
+  map: holeTex,
+  transparent: true,
+  opacity: 0.9,
+  depthWrite: false,
+  polygonOffset: true,
+  polygonOffsetFactor: -4,
+  polygonOffsetUnits: -4,
+});
+const HOLE_GEO = new THREE.PlaneGeometry(1, 1);
+const holes = [];
+const HOLE_MAX = 72;
+
+function addBulletHole(point, normal) {
+  let mesh;
+  if (holes.length < HOLE_MAX) {
+    mesh = new THREE.Mesh(HOLE_GEO, holeMat);
+    mesh.frustumCulled = false;
+    scene.add(mesh);
+    holes.push(mesh);
+  } else {
+    mesh = holes.shift();
+    holes.push(mesh);
+  }
+  const size = 5 + Math.random() * 4.5;
+  mesh.scale.set(size, size, size);
+  mesh.position.copy(point).addScaledVector(normal, 0.9);
+  mesh.lookAt(point.clone().add(normal));
+  mesh.rotateZ(Math.random() * Math.PI * 2);
+  mesh.visible = true;
+}
+
+const shotRay = new THREE.Raycaster();
+shotRay.far = 20000;
+
+function fireBullet() {
+  const origin = camera.position.clone();
+  const dir = new THREE.Vector3(0, 0, -1).applyEuler(new THREE.Euler(pitch + landKickPitch + kickPitch, yaw, 0, 'YXZ'));
+  shotRay.set(origin, dir);
+  const targets = scene.children.filter((o) => o.isMesh || o.isInstancedMesh);
+  const hits = shotRay.intersectObjects(targets, false);
+  if (!hits.length) return;
+  const hit = hits[0];
+  if (hit.object === aimBall) {
+    onAimHit(hit.point);
+    return; // по шару дырку не ставим
+  }
+  const n = hit.face
+    ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld).normalize()
+    : dir.clone().negate();
+  addBulletHole(hit.point, n);
+  sparks.burst(hit.point, n, 8);
+  sfx.knifeHitConcrete();
+}
+
+
+// ------------------------------------------------- мишень для тренировки аима
+const aimBall = new THREE.Mesh(
+  new THREE.SphereGeometry(26, 22, 16),
+  new THREE.MeshStandardMaterial({
+    color: 0x2a1204,
+    emissive: new THREE.Color(0xff5a1e),
+    emissiveIntensity: 1.4,
+    roughness: 0.35,
+    metalness: 0.1,
+  }),
+);
+aimBall.frustumCulled = false;
+scene.add(aimBall);
+
+// ореол, чтобы цель читалась на фоне стены
+const aimHalo = new THREE.Mesh(
+  new THREE.SphereGeometry(40, 16, 12),
+  new THREE.MeshBasicMaterial({ color: 0xff7a1a, transparent: true, opacity: 0.12 }),
+);
+aimHalo.frustumCulled = false;
+aimHalo.raycast = () => {}; // по ореолу не цепляемся, только по шару
+scene.add(aimHalo);
+
+let aimHits = 0;
+let aimShots = 0;
+let aimStreak = 0;
+let aimBestStreak = 0;
+let aimLastHitAt = 0;
+let aimFlickTime = 0;
+
+const AIM_MIN_DIST = 380;
+const AIM_MIN_ANGLE = 0.1; // ~6°: цель всегда вне прицела, но флик короткий
+const AIM_MOVE_MIN = 90; // шар уезжает от прошлой точки не дальше этого
+const AIM_MOVE_MAX = 240;
+const clampNum = (v, a, b) => (v < a ? a : v > b ? b : v);
+
+function placeAimTarget() {
+  if (!world.aim) return;
+  const cam = camera.position;
+  const fwd = new THREE.Vector3(0, 0, -1).applyEuler(new THREE.Euler(pitch, yaw, 0, 'YXZ'));
+  const prev = aimBall.position.clone();
+  const minY = world.aim.min.y;
+  const maxY = world.aim.max.y;
+  const minZ = world.aim.min.z;
+  const maxZ = world.aim.max.z;
+
+  let best = null;
+  let bestAngle = -1;
+  for (let i = 0; i < 60; i++) {
+    // новая точка — рядом с прошлой, чтобы флик был коротким
+    const dir = Math.random() * Math.PI * 2;
+    const radius = AIM_MOVE_MIN + Math.random() * (AIM_MOVE_MAX - AIM_MOVE_MIN);
+    const p = new THREE.Vector3(
+      world.aim.x,
+      clampNum(prev.y + Math.sin(dir) * radius, minY, maxY),
+      clampNum(prev.z + Math.cos(dir) * radius, minZ, maxZ),
+    );
+    if (p.distanceTo(prev) < AIM_MOVE_MIN * 0.5) continue;
+
+    const toTarget = p.clone().sub(cam);
+    if (toTarget.length() < AIM_MIN_DIST) continue;
+    const angle = toTarget.normalize().angleTo(fwd);
+    if (angle < AIM_MIN_ANGLE) continue;
+    if (angle > bestAngle) {
+      bestAngle = angle;
+      best = p;
+    }
+  }
+
+  // не нашлось «идеальной» — берём ближайшую точку в зоне рядом с прошлой
+  if (!best) {
+    const dir = Math.random() * Math.PI * 2;
+    best = new THREE.Vector3(
+      world.aim.x,
+      clampNum(prev.y + Math.sin(dir) * AIM_MOVE_MAX, minY, maxY),
+      clampNum(prev.z + Math.cos(dir) * AIM_MOVE_MAX, minZ, maxZ),
+    );
+  }
+
+  aimBall.position.copy(best);
+  aimHalo.position.copy(best);
+}
+
+function updateAimUi() {
+  if (!ui.aimVal) return;
+  ui.aimVal.textContent = String(aimHits);
+  const acc = aimShots ? Math.round((aimHits / aimShots) * 100) : 0;
+  ui.aimAcc.textContent = aimShots ? `${acc}%` : '—';
+  ui.aimTime.textContent = aimFlickTime ? `${aimFlickTime.toFixed(2)} с` : '—';
+}
+
+function onAimHit(point) {
+  aimHits++;
+  aimStreak++;
+  aimBestStreak = Math.max(aimBestStreak, aimStreak);
+  const now = performance.now();
+  if (aimLastHitAt) aimFlickTime = (now - aimLastHitAt) / 1000;
+  aimLastHitAt = now;
+  sparks.burst(point, new THREE.Vector3(0, 1, 0), 12);
+  sfx.target();
+  placeAimTarget(); // резкий перенос в новую точку
+  updateAimUi();
+}
+
+placeAimTarget();
+updateAimUi();
 
 // camera kick
 let kickPitch = 0;
@@ -644,6 +948,8 @@ function updateHud(dt) {
 
   ui.fps.textContent = `${Math.round(fpsSmooth)} fps · ${TICK_RATE} tick`;
 
+  if (weapon === 'usp') updateAmmoUi();
+
   if (toastTimer > 0) {
     toastTimer -= 0.06;
     if (toastTimer <= 0) ui.toast.classList.remove('show');
@@ -656,6 +962,8 @@ function frame(now) {
   last = now;
   const dt = Math.min(0.1, Math.max(0.0001, rawDt));
   fpsSmooth = fpsSmooth * 0.9 + (1 / dt) * 0.1;
+
+  consumeLook();
 
   if (running) {
     elapsedTotal += dt;
@@ -699,7 +1007,7 @@ function frame(now) {
   updateHud(dt);
 
   renderer.clear();
-  renderer.render(scene, camera);
+  composer.render();
   viewmodel.render(renderer);
 }
 
@@ -708,6 +1016,8 @@ function onResize() {
   const w = window.innerWidth;
   const h = window.innerHeight;
   renderer.setSize(w, h);
+  composer.setSize(w, h);
+  bloom.setSize(w, h);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
   viewmodel.resize(w / h);

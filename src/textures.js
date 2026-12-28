@@ -266,37 +266,80 @@ export function textPlate(text, opts = {}) {
 
 /** Эквиректангулярный градиент неба для фона и отражений на металле. */
 export function skyEquirect() {
-  const w = 1024;
-  const h = 512;
+  const w = 2048;
+  const h = 1024;
   const c = makeCanvas(w, h);
   const g = c.getContext('2d');
-  const rand = prng(99);
+  const rand = prng(41);
 
+  // поздний вечер: почти чёрная синева в зените, тёплое зарево города у горизонта
   const grad = g.createLinearGradient(0, 0, 0, h);
-  grad.addColorStop(0.0, '#1b2c46');
-  grad.addColorStop(0.32, '#4a6f9b');
-  grad.addColorStop(0.5, '#a9c6dd');
-  grad.addColorStop(0.53, '#c9b79a');
-  grad.addColorStop(0.62, '#6c6a63');
-  grad.addColorStop(1.0, '#2a2b2c');
+  grad.addColorStop(0.0, '#05070f');
+  grad.addColorStop(0.24, '#0b1022');
+  grad.addColorStop(0.42, '#1b2038');
+  grad.addColorStop(0.5, '#4a2f33');
+  grad.addColorStop(0.55, '#8a4626');
+  grad.addColorStop(0.62, '#40251c');
+  grad.addColorStop(0.78, '#14100f');
+  grad.addColorStop(1.0, '#0a0909');
   g.fillStyle = grad;
   g.fillRect(0, 0, w, h);
 
-  // солнце
-  const sun = g.createRadialGradient(w * 0.72, h * 0.24, 0, w * 0.72, h * 0.24, 190);
-  sun.addColorStop(0, 'rgba(255,250,230,1)');
-  sun.addColorStop(0.12, 'rgba(255,240,205,0.85)');
-  sun.addColorStop(1, 'rgba(255,220,170,0)');
-  g.fillStyle = sun;
-  g.fillRect(0, 0, w, h);
-
-  // облака-полосы
-  for (let i = 0; i < 90; i++) {
+  // звёзды — только в верхней половине, с разной яркостью
+  for (let i = 0; i < 900; i++) {
     const x = rand() * w;
-    const y = h * (0.16 + rand() * 0.3);
-    const rw = 40 + rand() * 260;
-    const rh = 4 + rand() * 16;
-    g.fillStyle = `rgba(255,255,255,${0.02 + rand() * 0.07})`;
+    const y = rand() * h * 0.42;
+    const r = rand() * 1.6 + 0.35;
+    const a = 0.25 + rand() * 0.75 * (1 - y / (h * 0.5));
+    g.fillStyle = `rgba(${210 + rand() * 45 | 0},${225 + rand() * 30 | 0},255,${a.toFixed(2)})`;
+    g.beginPath();
+    g.arc(x, y, r, 0, Math.PI * 2);
+    g.fill();
+  }
+
+  // луна с гало
+  const mx = w * 0.24;
+  const my = h * 0.17;
+  const halo = g.createRadialGradient(mx, my, 0, mx, my, 360);
+  halo.addColorStop(0, 'rgba(200,225,255,0.35)');
+  halo.addColorStop(0.3, 'rgba(150,185,235,0.12)');
+  halo.addColorStop(1, 'rgba(120,160,220,0)');
+  g.fillStyle = halo;
+  g.fillRect(0, 0, w, h);
+  g.fillStyle = 'rgba(232,240,255,0.97)';
+  g.beginPath();
+  g.arc(mx, my, 46, 0, Math.PI * 2);
+  g.fill();
+  g.fillStyle = 'rgba(190,205,230,0.5)';
+  for (const [dx, dy, r] of [[-14, 8, 9], [12, -10, 6], [6, 16, 5]]) {
+    g.beginPath();
+    g.arc(mx + dx, my + dy, r, 0, Math.PI * 2);
+    g.fill();
+  }
+
+  // зарево и огни города на линии горизонта
+  const glow = g.createLinearGradient(0, h * 0.46, 0, h * 0.58);
+  glow.addColorStop(0, 'rgba(255,140,60,0)');
+  glow.addColorStop(0.5, 'rgba(255,150,70,0.42)');
+  glow.addColorStop(1, 'rgba(190,80,30,0)');
+  g.fillStyle = glow;
+  g.fillRect(0, h * 0.46, w, h * 0.12);
+
+  for (let i = 0; i < 260; i++) {
+    const x = rand() * w;
+    const y = h * (0.5 + rand() * 0.035);
+    const s2 = 1 + rand() * 3;
+    g.fillStyle = `rgba(${255},${150 + rand() * 70 | 0},${60 + rand() * 60 | 0},${(0.3 + rand() * 0.6).toFixed(2)})`;
+    g.fillRect(x, y, s2, s2 * 0.7);
+  }
+
+  // низкие облака, подсвеченные снизу
+  for (let i = 0; i < 140; i++) {
+    const x = rand() * w;
+    const y = h * (0.34 + rand() * 0.16);
+    const rw = 80 + rand() * 420;
+    const rh = 6 + rand() * 22;
+    g.fillStyle = `rgba(120,110,140,${(0.03 + rand() * 0.07).toFixed(3)})`;
     g.beginPath();
     g.ellipse(x, y, rw, rh, 0, 0, Math.PI * 2);
     g.fill();
@@ -350,5 +393,87 @@ export function knurl(size = 512, rows = 18) {
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(2, 3);
+  return tex;
+}
+
+/** Отверстие от пули: тёмный прокол, крошка и трещины. Возвращает canvas-текстуру. */
+export function bulletHole(size = 128) {
+  const c = makeCanvas(size, size);
+  const g = c.getContext('2d');
+  const rand = prng(77);
+  const r = size / 2;
+
+  g.clearRect(0, 0, size, size);
+
+  // пыльное пятно вокруг
+  const dust = g.createRadialGradient(r, r, r * 0.1, r, r, r);
+  dust.addColorStop(0, 'rgba(18,16,16,0.95)');
+  dust.addColorStop(0.35, 'rgba(30,26,24,0.55)');
+  dust.addColorStop(1, 'rgba(30,26,24,0)');
+  g.fillStyle = dust;
+  g.beginPath();
+  g.arc(r, r, r, 0, Math.PI * 2);
+  g.fill();
+
+  // трещины/сколы
+  g.strokeStyle = 'rgba(14,12,12,0.8)';
+  for (let i = 0; i < 16; i++) {
+    const a = rand() * Math.PI * 2;
+    const len = r * (0.28 + rand() * 0.66);
+    g.lineWidth = 0.6 + rand() * 2.2;
+    g.beginPath();
+    g.moveTo(r + Math.cos(a) * r * 0.1, r + Math.sin(a) * r * 0.1);
+    g.lineTo(r + Math.cos(a) * len, r + Math.sin(a) * len);
+    g.stroke();
+  }
+
+  // само отверстие
+  g.fillStyle = '#070606';
+  g.beginPath();
+  g.arc(r, r, r * 0.16, 0, Math.PI * 2);
+  g.fill();
+  // светлая кромка
+  g.strokeStyle = 'rgba(200,190,175,0.35)';
+  g.lineWidth = 1.5;
+  g.beginPath();
+  g.arc(r, r, r * 0.19, 0, Math.PI * 2);
+  g.stroke();
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/** Снег: голубовато-белая крупа с искрами. */
+export function snowTexture(seed = 5, size = 512) {
+  const c = makeCanvas(size, size);
+  const g = c.getContext('2d');
+  const rand = prng(seed);
+  g.fillStyle = '#dfe9f5';
+  g.fillRect(0, 0, size, size);
+  for (let i = 0; i < 9000; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const s2 = rand() * 2.4 + 0.4;
+    const v = 210 + rand() * 45;
+    g.fillStyle = `rgba(${v | 0},${(v + 6) | 0},255,${(0.15 + rand() * 0.5).toFixed(2)})`;
+    g.fillRect(x, y, s2, s2);
+  }
+  // синеватые тени в углублениях
+  for (let i = 0; i < 300; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const rr = 6 + rand() * 34;
+    const gr = g.createRadialGradient(x, y, 0, x, y, rr);
+    gr.addColorStop(0, 'rgba(150,175,205,0.18)');
+    gr.addColorStop(1, 'rgba(150,175,205,0)');
+    g.fillStyle = gr;
+    g.beginPath();
+    g.arc(x, y, rr, 0, Math.PI * 2);
+    g.fill();
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
