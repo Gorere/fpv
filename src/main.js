@@ -6,7 +6,7 @@ import { Player, TICK, TICK_RATE } from './physics.js';
 import { buildWorld } from './map.js';
 import { ViewModel } from './viewmodel.js';
 import { Sfx } from './audio.js';
-import { skyEquirect } from './textures.js';
+import { skyEquirect, bulletHole } from './textures.js';
 import { EffectComposer } from '../vendor/postprocessing/EffectComposer.js';
 import { RenderPass } from '../vendor/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from '../vendor/postprocessing/UnrealBloomPass.js';
@@ -46,7 +46,7 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.08;
+renderer.toneMappingExposure = 1.0;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.autoClear = false;
@@ -55,13 +55,13 @@ const scene = new THREE.Scene();
 const skyTex = skyEquirect();
 scene.background = skyTex;
 scene.backgroundIntensity = 1.0;
-scene.fog = new THREE.Fog(0xa9bccd, 3000, 13500);
+scene.fog = new THREE.Fog(0x171320, 2200, 11500);
 
 const pmrem = new THREE.PMREMGenerator(renderer);
 pmrem.compileEquirectangularShader();
 const envRT = pmrem.fromEquirectangular(skyTex);
 scene.environment = envRT.texture;
-scene.environmentIntensity = 0.85;
+scene.environmentIntensity = 0.4;
 
 const camera = new THREE.PerspectiveCamera(90, window.innerWidth / window.innerHeight, 1, 40000);
 camera.rotation.order = 'YXZ';
@@ -71,18 +71,19 @@ const composer = new EffectComposer(renderer);
 composer.addPass(new RenderPass(scene, camera));
 const bloom = new UnrealBloomPass(
   new THREE.Vector2(window.innerWidth, window.innerHeight),
-  0.62, // сила
-  0.7, // радиус
-  0.72, // порог: в свечение попадает только яркое
+  0.4, // сила
+  0.68, // радиус
+  0.7, // порог: в свечение попадает только яркое
 );
 composer.addPass(bloom);
 composer.addPass(new OutputPass());
 
 // ------------------------------------------------------------------ свет
-const hemi = new THREE.HemisphereLight(0xbcd8ff, 0x554a3c, 1.05);
+const hemi = new THREE.HemisphereLight(0x2a3a5e, 0x1a1410, 0.6);
 scene.add(hemi);
 
-const sun = new THREE.DirectionalLight(0xffe9c9, 3.6);
+// луна вместо солнца: холодный свет, длинные тени
+const sun = new THREE.DirectionalLight(0xbfd4ff, 1.5);
 sun.position.set(-2400, 3400, 1800);
 sun.castShadow = true;
 sun.shadow.mapSize.set(3072, 3072);
@@ -98,12 +99,13 @@ sun.shadow.camera.updateProjectionMatrix();
 scene.add(sun);
 scene.add(sun.target);
 
-const fill = new THREE.DirectionalLight(0x9dc4e8, 0.55);
+// тёплое зарево города с противоположной стороны
+const fill = new THREE.DirectionalLight(0xff9a4a, 0.85);
 fill.position.set(2200, 1200, -2000);
 scene.add(fill);
 
 // холодный контровой свет с противоположной стороны — отбивает силуэты от фона
-const rim = new THREE.DirectionalLight(0x8fc6ff, 0.7);
+const rim = new THREE.DirectionalLight(0x7fb0ff, 0.55);
 rim.position.set(2600, 900, 2400);
 scene.add(rim);
 
@@ -379,7 +381,6 @@ window.addEventListener('keydown', (e) => {
   }
   if (e.code === 'KeyK') respawn();
   if (e.code === 'KeyQ') switchWeapon();
-  if (e.code === 'KeyF') viewmodel.inspectStart();
   if (e.code === 'KeyR') startReload();
   if (e.code === 'KeyM') {
     settings.volume = settings.volume > 0 ? 0 : 0.55;
@@ -452,6 +453,7 @@ function pullTrigger() {
   sfx.weapon('usp_fire', 0.9);
   // отдача: ствол уводит вверх, чуть в сторону
   cameraKick(-0.011 - Math.random() * 0.005, (Math.random() - 0.5) * 0.012);
+  fireBullet();
   updateAmmoUi();
 }
 
@@ -597,6 +599,59 @@ viewmodel.onReloadDone = () => {
   mag = MAG_SIZE;
   updateAmmoUi();
 };
+
+// ------------------------------------------------------ следы от пуль
+const holeTex = bulletHole();
+const holeMat = new THREE.MeshBasicMaterial({
+  map: holeTex,
+  transparent: true,
+  opacity: 0.9,
+  depthWrite: false,
+  polygonOffset: true,
+  polygonOffsetFactor: -4,
+  polygonOffsetUnits: -4,
+});
+const HOLE_GEO = new THREE.PlaneGeometry(1, 1);
+const holes = [];
+const HOLE_MAX = 72;
+
+function addBulletHole(point, normal) {
+  let mesh;
+  if (holes.length < HOLE_MAX) {
+    mesh = new THREE.Mesh(HOLE_GEO, holeMat);
+    mesh.frustumCulled = false;
+    scene.add(mesh);
+    holes.push(mesh);
+  } else {
+    mesh = holes.shift();
+    holes.push(mesh);
+  }
+  const size = 5 + Math.random() * 4.5;
+  mesh.scale.set(size, size, size);
+  mesh.position.copy(point).addScaledVector(normal, 0.9);
+  mesh.lookAt(point.clone().add(normal));
+  mesh.rotateZ(Math.random() * Math.PI * 2);
+  mesh.visible = true;
+}
+
+const shotRay = new THREE.Raycaster();
+shotRay.far = 20000;
+
+function fireBullet() {
+  const origin = camera.position.clone();
+  const dir = new THREE.Vector3(0, 0, -1).applyEuler(new THREE.Euler(pitch + landKickPitch + kickPitch, yaw, 0, 'YXZ'));
+  shotRay.set(origin, dir);
+  const targets = scene.children.filter((o) => o.isMesh || o.isInstancedMesh);
+  const hits = shotRay.intersectObjects(targets, false);
+  if (!hits.length) return;
+  const hit = hits[0];
+  const n = hit.face
+    ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld).normalize()
+    : dir.clone().negate();
+  addBulletHole(hit.point, n);
+  sparks.burst(hit.point, n, 8);
+  sfx.knifeHitConcrete();
+}
 
 // camera kick
 let kickPitch = 0;
