@@ -7,6 +7,10 @@ import { buildWorld } from './map.js';
 import { ViewModel } from './viewmodel.js';
 import { Sfx } from './audio.js';
 import { skyEquirect } from './textures.js';
+import { EffectComposer } from '../vendor/postprocessing/EffectComposer.js';
+import { RenderPass } from '../vendor/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from '../vendor/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from '../vendor/postprocessing/OutputPass.js';
 
 const DEG = Math.PI / 180;
 
@@ -61,6 +65,18 @@ scene.environmentIntensity = 0.85;
 
 const camera = new THREE.PerspectiveCamera(90, window.innerWidth / window.innerHeight, 1, 40000);
 camera.rotation.order = 'YXZ';
+
+// --- постобработка: свечение неона, солнца и вспышек
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene, camera));
+const bloom = new UnrealBloomPass(
+  new THREE.Vector2(window.innerWidth, window.innerHeight),
+  0.62, // сила
+  0.7, // радиус
+  0.72, // порог: в свечение попадает только яркое
+);
+composer.addPass(bloom);
+composer.addPass(new OutputPass());
 
 // ------------------------------------------------------------------ свет
 const hemi = new THREE.HemisphereLight(0xbcd8ff, 0x554a3c, 1.05);
@@ -351,7 +367,7 @@ window.addEventListener('keydown', (e) => {
   keys.add(e.code);
 
   // полный экран доступен и из меню
-  if (e.code === 'KeyF') {
+  if (e.code === 'Enter') {
     toggleFullscreen();
     if (!started) return;
   }
@@ -363,7 +379,7 @@ window.addEventListener('keydown', (e) => {
   }
   if (e.code === 'KeyK') respawn();
   if (e.code === 'KeyQ') switchWeapon();
-  if (e.code === 'KeyV') viewmodel.inspectStart();
+  if (e.code === 'KeyF') viewmodel.inspectStart();
   if (e.code === 'KeyR') startReload();
   if (e.code === 'KeyM') {
     settings.volume = settings.volume > 0 ? 0 : 0.55;
@@ -816,7 +832,7 @@ function frame(now) {
   updateHud(dt);
 
   renderer.clear();
-  renderer.render(scene, camera);
+  composer.render();
   viewmodel.render(renderer);
 }
 
@@ -825,6 +841,8 @@ function onResize() {
   const w = window.innerWidth;
   const h = window.innerHeight;
   renderer.setSize(w, h);
+  composer.setSize(w, h);
+  bloom.setSize(w, h);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
   viewmodel.resize(w / h);

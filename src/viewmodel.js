@@ -176,6 +176,9 @@ export class ViewModel {
 
     mixer.addEventListener('finished', (e) => {
       if (e.action === w.idle) return;
+      // Клип, который уже перебит другим (выстрел во время перезарядки и т.п.),
+      // не должен возвращать нас в idle: иначе перезарядка «скипается».
+      if (e.action !== w.current) return;
       if (this.weapons[name] && this.current === name) this._toIdle(w);
       else w.current = w.idle;
     });
@@ -283,8 +286,10 @@ export class ViewModel {
 
   inspectStart() {
     const w = this.active;
-    if (!this.ready || !w || this.busy || w.name !== 'knife') return;
-    this._playOnce(w, 'draw', { timeScale: 0.85, fade: 0.12 });
+    if (!this.ready || !w || this.busy) return;
+    // своего клипа «осмотр» в моделях нет: берём настоящий draw — подъём
+    // и разворот оружия в руке, он и читается как осмотр
+    this._playOnce(w, w.cfg.inspect || 'draw', { timeScale: 0.85, fade: 0.12 });
     this.busy = true;
   }
 
