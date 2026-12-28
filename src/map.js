@@ -68,7 +68,7 @@ export function buildWorld(scene) {
   const pitTex = concrete(31, [58, 60, 62]);
 
   const mats = {
-    floor: new THREE.MeshStandardMaterial({ map: fl, roughness: 0.93, metalness: 0.06 }),
+    floor: new THREE.MeshStandardMaterial({ map: fl, roughness: 0.82, metalness: 0.1 }),
     wall: new THREE.MeshStandardMaterial({
       map: wallTex.map,
       bumpMap: wallTex.bump,
@@ -85,8 +85,8 @@ export function buildWorld(scene) {
     }),
     panel: new THREE.MeshStandardMaterial({
       map: panelTex.map,
-      roughness: 0.6,
-      metalness: 0.35,
+      roughness: 0.48,
+      metalness: 0.45,
     }),
     metal: new THREE.MeshStandardMaterial({
       map: met.map,
@@ -99,13 +99,13 @@ export function buildWorld(scene) {
     glow: new THREE.MeshStandardMaterial({
       color: 0x0b1a1a,
       emissive: new THREE.Color(0x3fe6cd),
-      emissiveIntensity: 1.6,
+      emissiveIntensity: 2.6,
       roughness: 0.4,
     }),
     glowWarm: new THREE.MeshStandardMaterial({
       color: 0x1a0f06,
       emissive: new THREE.Color(0xff8a3e),
-      emissiveIntensity: 1.7,
+      emissiveIntensity: 2.4,
       roughness: 0.4,
     }),
     pit: new THREE.MeshStandardMaterial({

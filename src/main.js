@@ -42,7 +42,7 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.02;
+renderer.toneMappingExposure = 1.08;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.autoClear = false;
@@ -50,41 +50,46 @@ renderer.autoClear = false;
 const scene = new THREE.Scene();
 const skyTex = skyEquirect();
 scene.background = skyTex;
-scene.backgroundIntensity = 0.95;
-scene.fog = new THREE.Fog(0x8fa6bb, 4200, 15000);
+scene.backgroundIntensity = 1.0;
+scene.fog = new THREE.Fog(0xa9bccd, 3000, 13500);
 
 const pmrem = new THREE.PMREMGenerator(renderer);
 pmrem.compileEquirectangularShader();
 const envRT = pmrem.fromEquirectangular(skyTex);
 scene.environment = envRT.texture;
-scene.environmentIntensity = 0.75;
+scene.environmentIntensity = 0.85;
 
 const camera = new THREE.PerspectiveCamera(90, window.innerWidth / window.innerHeight, 1, 40000);
 camera.rotation.order = 'YXZ';
 
 // ------------------------------------------------------------------ свет
-const hemi = new THREE.HemisphereLight(0xc4dcf7, 0x53504a, 1.5);
+const hemi = new THREE.HemisphereLight(0xbcd8ff, 0x554a3c, 1.05);
 scene.add(hemi);
 
-const sun = new THREE.DirectionalLight(0xffe8c6, 3.1);
+const sun = new THREE.DirectionalLight(0xffe9c9, 3.6);
 sun.position.set(-2400, 3400, 1800);
 sun.castShadow = true;
-sun.shadow.mapSize.set(2048, 2048);
-sun.shadow.camera.left = -5200;
-sun.shadow.camera.right = 5200;
-sun.shadow.camera.top = 5200;
-sun.shadow.camera.bottom = -5200;
-sun.shadow.camera.near = 200;
-sun.shadow.camera.far = 12000;
-sun.shadow.bias = -0.0012;
-sun.shadow.normalBias = 2.0;
+sun.shadow.mapSize.set(3072, 3072);
+sun.shadow.camera.left = -3600;
+sun.shadow.camera.right = 3600;
+sun.shadow.camera.top = 3600;
+sun.shadow.camera.bottom = -3600;
+sun.shadow.camera.near = 400;
+sun.shadow.camera.far = 9000;
+sun.shadow.bias = -0.0007;
+sun.shadow.normalBias = 1.4;
 sun.shadow.camera.updateProjectionMatrix();
 scene.add(sun);
 scene.add(sun.target);
 
-const fill = new THREE.DirectionalLight(0x9dc4e8, 0.5);
+const fill = new THREE.DirectionalLight(0x9dc4e8, 0.55);
 fill.position.set(2200, 1200, -2000);
 scene.add(fill);
+
+// холодный контровой свет с противоположной стороны — отбивает силуэты от фона
+const rim = new THREE.DirectionalLight(0x8fc6ff, 0.7);
+rim.position.set(2600, 900, 2400);
+scene.add(rim);
 
 // ------------------------------------------------------------------ мир
 const world = buildWorld(scene);
@@ -198,9 +203,11 @@ document.addEventListener('pointerlockchange', () => {
   const locked = document.pointerLockElement === canvas;
   if (locked) {
     lockFailed = false;
-    lockGraceUntil = performance.now() + 180;
+    lockGraceUntil = performance.now() + 200;
+    resetLookBuffer();
     setRunning(true);
   } else if (started && !lockFailed) {
+    resetLookBuffer();
     showPause();
   }
 });
@@ -271,27 +278,62 @@ function canLook() {
   return document.pointerLockElement === canvas || (lockFailed && running);
 }
 
-// Браузер после захвата курсора присылает один-два события с гигантским
-// движением (скачок к центру экрана) — из-за них взгляд резко уводило в сторону.
-// Первые 180 мс после захвата игнорируем, а любое отдельное событие обрезаем.
-const MAX_EVENT_DELTA = 160;
+// --- обработка мыши -------------------------------------------------------
+// Проблема, которую лечим: после захвата курсора браузер присылает события с
+// огромным movementX/Y (скачок к центру экрана), а при подвисаниях — пачку
+// событий сразу. Из-за этого камеру «разрывало». Теперь:
+//   1) дельты складываются в буфер и применяются один раз за кадр;
+//   2) одиночные выбросы отбрасываются по медиане последних событий;
+//   3) после захвата курсора 200 мс движения игнорируются.
+let pendDX = 0;
+let pendDY = 0;
+const recentMoves = [];
 
-function saneDelta(v) {
-  if (!Number.isFinite(v)) return 0;
-  return v > MAX_EVENT_DELTA ? MAX_EVENT_DELTA : v < -MAX_EVENT_DELTA ? -MAX_EVENT_DELTA : v;
+function median(arr) {
+  if (!arr.length) return 0;
+  const a = arr.slice().sort((x, y) => x - y);
+  return a[a.length >> 1];
 }
 
 document.addEventListener('mousemove', (e) => {
   if (!canLook() || document.hidden) return;
   if (performance.now() < lockGraceUntil) return;
-  const mx = saneDelta(e.movementX);
-  const my = saneDelta(e.movementY);
+  const mx = e.movementX || 0;
+  const my = e.movementY || 0;
   if (!mx && !my) return;
-  yaw -= mx * degPerPx * DEG;
-  pitch = clamp(pitch - my * degPerPx * DEG, -89 * DEG, 89 * DEG);
-  mdxSway += mx;
-  mdySway += my;
+
+  const mag = Math.abs(mx) + Math.abs(my);
+  const med = median(recentMoves);
+  // выброс: резко больше и обычного движения, и медианы последних событий
+  if (mag > 220 && mag > med * 8) return;
+  recentMoves.push(mag);
+  if (recentMoves.length > 15) recentMoves.shift();
+
+  pendDX += mx;
+  pendDY += my;
 });
+
+function consumeLook() {
+  if (!pendDX && !pendDY) return;
+  // страховка: за кадр поворачиваем не больше, чем на 45° — иначе это сбой
+  const maxPx = 45 / (degPerPx || 1);
+  let dx = pendDX;
+  let dy = pendDY;
+  pendDX = 0;
+  pendDY = 0;
+  dx = clamp(dx, -maxPx, maxPx);
+  dy = clamp(dy, -maxPx, maxPx);
+  yaw -= dx * degPerPx * DEG;
+  pitch = clamp(pitch - dy * degPerPx * DEG, -89 * DEG, 89 * DEG);
+  mdxSway += dx;
+  mdySway += dy;
+}
+
+function resetLookBuffer() {
+  pendDX = 0;
+  pendDY = 0;
+  recentMoves.length = 0;
+}
 
 window.addEventListener('keydown', (e) => {
   if (e.code === 'Space' || e.code === 'Tab' || e.code.startsWith('Arrow')) e.preventDefault();
@@ -656,6 +698,8 @@ function frame(now) {
   last = now;
   const dt = Math.min(0.1, Math.max(0.0001, rawDt));
   fpsSmooth = fpsSmooth * 0.9 + (1 / dt) * 0.1;
+
+  consumeLook();
 
   if (running) {
     elapsedTotal += dt;

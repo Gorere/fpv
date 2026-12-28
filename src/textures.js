@@ -266,41 +266,62 @@ export function textPlate(text, opts = {}) {
 
 /** Эквиректангулярный градиент неба для фона и отражений на металле. */
 export function skyEquirect() {
-  const w = 1024;
-  const h = 512;
+  const w = 2048;
+  const h = 1024;
   const c = makeCanvas(w, h);
   const g = c.getContext('2d');
   const rand = prng(99);
 
+  // небо: глубокая синева в зените, тёплая дымка у горизонта
   const grad = g.createLinearGradient(0, 0, 0, h);
-  grad.addColorStop(0.0, '#1b2c46');
-  grad.addColorStop(0.32, '#4a6f9b');
-  grad.addColorStop(0.5, '#a9c6dd');
-  grad.addColorStop(0.53, '#c9b79a');
-  grad.addColorStop(0.62, '#6c6a63');
-  grad.addColorStop(1.0, '#2a2b2c');
+  grad.addColorStop(0.0, '#122238');
+  grad.addColorStop(0.22, '#2f5680');
+  grad.addColorStop(0.42, '#6d97bd');
+  grad.addColorStop(0.5, '#b9cfe0');
+  grad.addColorStop(0.54, '#e2d3b6');
+  grad.addColorStop(0.6, '#8d8477');
+  grad.addColorStop(0.75, '#3d3b38');
+  grad.addColorStop(1.0, '#232323');
   g.fillStyle = grad;
   g.fillRect(0, 0, w, h);
 
-  // солнце
-  const sun = g.createRadialGradient(w * 0.72, h * 0.24, 0, w * 0.72, h * 0.24, 190);
-  sun.addColorStop(0, 'rgba(255,250,230,1)');
-  sun.addColorStop(0.12, 'rgba(255,240,205,0.85)');
-  sun.addColorStop(1, 'rgba(255,220,170,0)');
-  g.fillStyle = sun;
+  // солнце: ядро + широкое гало + горизонтальная дымка
+  const sx = w * 0.72;
+  const sy = h * 0.235;
+  const halo = g.createRadialGradient(sx, sy, 0, sx, sy, 520);
+  halo.addColorStop(0, 'rgba(255,246,222,0.55)');
+  halo.addColorStop(0.25, 'rgba(255,232,190,0.2)');
+  halo.addColorStop(1, 'rgba(255,220,170,0)');
+  g.fillStyle = halo;
   g.fillRect(0, 0, w, h);
 
-  // облака-полосы
-  for (let i = 0; i < 90; i++) {
+  const core = g.createRadialGradient(sx, sy, 0, sx, sy, 150);
+  core.addColorStop(0, 'rgba(255,255,248,1)');
+  core.addColorStop(0.18, 'rgba(255,247,222,0.92)');
+  core.addColorStop(1, 'rgba(255,232,190,0)');
+  g.fillStyle = core;
+  g.fillRect(0, 0, w, h);
+
+  // облачные полосы: плотнее у горизонта, почти прозрачные в зените
+  for (let i = 0; i < 220; i++) {
+    const y = h * (0.12 + rand() * 0.36);
     const x = rand() * w;
-    const y = h * (0.16 + rand() * 0.3);
-    const rw = 40 + rand() * 260;
-    const rh = 4 + rand() * 16;
-    g.fillStyle = `rgba(255,255,255,${0.02 + rand() * 0.07})`;
+    const rw = 60 + rand() * 420;
+    const rh = 5 + rand() * 26;
+    const alpha = (0.015 + rand() * 0.085) * (0.4 + (y / h) * 1.6);
+    g.fillStyle = `rgba(255,255,255,${alpha.toFixed(3)})`;
     g.beginPath();
     g.ellipse(x, y, rw, rh, 0, 0, Math.PI * 2);
     g.fill();
   }
+
+  // дымка на линии горизонта — смягчает стык неба и земли
+  const haze = g.createLinearGradient(0, h * 0.44, 0, h * 0.6);
+  haze.addColorStop(0, 'rgba(226,213,186,0)');
+  haze.addColorStop(0.5, 'rgba(226,213,186,0.5)');
+  haze.addColorStop(1, 'rgba(160,150,135,0)');
+  g.fillStyle = haze;
+  g.fillRect(0, h * 0.44, w, h * 0.16);
 
   const tex = new THREE.CanvasTexture(c);
   tex.mapping = THREE.EquirectangularReflectionMapping;
