@@ -71,7 +71,7 @@ const composer = new EffectComposer(renderer);
 composer.addPass(new RenderPass(scene, camera));
 const bloom = new UnrealBloomPass(
   new THREE.Vector2(window.innerWidth, window.innerHeight),
-  0.4, // сила
+  0.26, // сила
   0.68, // радиус
   0.7, // порог: в свечение попадает только яркое
 );
