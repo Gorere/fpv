@@ -1,12 +1,8 @@
 name: fetch-model
 
 on:
-  workflow_dispatch:
-    inputs:
-      url:
-        description: публичная ссылка Яндекс.Диска
-        required: true
-        default: "https://disk.yandex.ru/d/US2frxx8H2LtWA"
+  push:
+    paths: ['.trigger-fetch']
 
 permissions:
   contents: write
@@ -19,7 +15,7 @@ jobs:
       - name: скачать по публичной ссылке
         run: |
           set -euo pipefail
-          PK=$(python3 -c "import urllib.parse,sys;print(urllib.parse.quote(sys.argv[1],safe=''))" "${{ inputs.url }}")
+          PK=$(python3 -c "import urllib.parse,sys;print(urllib.parse.quote(sys.argv[1],safe=''))" "https://disk.yandex.ru/d/US2frxx8H2LtWA")
           INFO=$(curl -sS "https://cloud-api.yandex.net/v1/disk/public/resources?public_key=$PK")
           echo "$INFO" | head -c 600; echo
           HREF=$(curl -sS "https://cloud-api.yandex.net/v1/disk/public/resources/download?public_key=$PK" | python3 -c "import json,sys;print(json.load(sys.stdin).get('href',''))")
