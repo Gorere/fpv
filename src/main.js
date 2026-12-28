@@ -708,8 +708,9 @@ function placeAimTarget() {
   let bestScore = -Infinity;
 
   for (let i = 0; i < 40; i++) {
+    // шар всегда в плоскости стены: гуляет только по прямоугольнику зоны
     const p = new THREE.Vector3(
-      lerp(world.aim.min.x, world.aim.max.x, Math.random()),
+      world.aim.x,
       lerp(world.aim.min.y, world.aim.max.y, Math.random()),
       lerp(world.aim.min.z, world.aim.max.z, Math.random()),
     );
@@ -728,7 +729,7 @@ function placeAimTarget() {
   }
   if (!best) {
     best = new THREE.Vector3(
-      lerp(world.aim.min.x, world.aim.max.x, Math.random()),
+      world.aim.x,
       lerp(world.aim.min.y, world.aim.max.y, Math.random()),
       lerp(world.aim.min.z, world.aim.max.z, Math.random()),
     );

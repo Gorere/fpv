@@ -634,17 +634,38 @@ export function buildWorld(scene) {
       name: 'aim-side',
     });
   }
-  // неоновая рамка на стене — по ней видно зону мишени
-  for (const [y, h] of [[80, 8], [470, 8]]) {
-    const bar = new THREE.Mesh(new THREE.BoxGeometry(10, h, 1560), mats.glow);
-    bar.position.set(aimBackX + 60, y, 0);
+  // ------------------------------------------------------ зона мишени
+  // шар появляется только внутри этого прямоугольника на стене
+  const aimFaceX = aimBackX + 55; // лицевая плоскость стены
+  const aimRect = { yMin: 70, yMax: 430, zMin: -740, zMax: 740 };
+  const aimBallX = aimFaceX + 34; // шар висит чуть впереди стены
+
+  // ровно та рамка, внутри которой может появиться шар
+  const frameW = aimRect.zMax - aimRect.zMin;
+  const frameH = aimRect.yMax - aimRect.yMin;
+  const barMat = mats.glowWarm;
+  for (const y of [aimRect.yMin, aimRect.yMax]) {
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(8, 9, frameW), barMat);
+    bar.position.set(aimFaceX + 6, y, 0);
     scene.add(bar);
   }
-  for (const side of [-1, 1]) {
-    const bar = new THREE.Mesh(new THREE.BoxGeometry(10, 400, 8), mats.glowRed);
-    bar.position.set(aimBackX + 60, 275, side * 780);
+  for (const z of [aimRect.zMin, aimRect.zMax]) {
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(8, frameH, 9), mats.glowRed);
+    bar.position.set(aimFaceX + 6, (aimRect.yMin + aimRect.yMax) / 2, z);
     scene.add(bar);
   }
+  // подсветка самой зоны — тусклый прямоугольник, чтобы область читалась
+  const zoneMat = new THREE.MeshBasicMaterial({
+    color: 0xff7a1a,
+    transparent: true,
+    opacity: 0.07,
+    depthWrite: false,
+  });
+  const zone = new THREE.Mesh(new THREE.PlaneGeometry(frameW, frameH), zoneMat);
+  zone.position.set(aimFaceX + 4, (aimRect.yMin + aimRect.yMax) / 2, 0);
+  zone.rotation.y = Math.PI / 2;
+  scene.add(zone);
+
   // подпись
   const aimTex = textPlate('AIM TRAINING', { size: 256, color: '#ffb23a', bg: '#140f0d' });
   const aimSign = new THREE.Mesh(
@@ -657,14 +678,17 @@ export function buildWorld(scene) {
       emissiveMap: aimTex,
     }),
   );
-  aimSign.position.set(aimBackX + 66, 600, 0);
+  aimSign.position.set(aimFaceX + 10, 640, 0);
   aimSign.rotation.y = Math.PI / 2;
   scene.add(aimSign);
 
   // объём, по которому прыгает цель
   const aim = {
-    min: { x: aimBackX + 180, y: 120, z: -660 },
-    max: { x: aimFrontX - 420, y: 430, z: 660 },
+    // плоскость: шар всегда на одной оси X, гуляет только по прямоугольнику
+    x: aimBallX,
+    min: { y: aimRect.yMin + 40, z: aimRect.zMin + 40 },
+    max: { y: aimRect.yMax - 40, z: aimRect.zMax - 40 },
+    rect: aimRect,
     anchor: { x: aimFrontX - 120, y: 0, z: 0 },
   };
 
