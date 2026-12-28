@@ -175,9 +175,8 @@ export class ViewModel {
     };
 
     mixer.addEventListener('finished', (e) => {
-      if (e.action === w.idle) return;
-      // Клип, который уже перебит другим (выстрел во время перезарядки и т.п.),
-      // не должен возвращать нас в idle: иначе перезарядка «скипается».
+      // Клип, который уже перебит другим (выстрел во время перезарядки,
+      // удар во время осмотра), не должен возвращать нас в idle.
       if (e.action !== w.current) return;
       if (this.weapons[name] && this.current === name) this._toIdle(w);
       else w.current = w.idle;
@@ -284,13 +283,32 @@ export class ViewModel {
     return variant;
   }
 
+  /**
+   * Осмотр оружия. Отдельной секвенции «look» в моделях нет: осмотр — это
+   * часть длинного idle (у ножа 270 кадров / 9 с), поэтому F проигрывает
+   * idle один раз с начала. Удар или выстрел осмотр перебивают.
+   */
   inspectStart() {
     const w = this.active;
-    if (!this.ready || !w || this.busy) return;
-    // своего клипа «осмотр» в моделях нет: берём настоящий draw — подъём
-    // и разворот оружия в руке, он и читается как осмотр
-    this._playOnce(w, w.cfg.inspect || 'draw', { timeScale: 0.85, fade: 0.12 });
-    this.busy = true;
+    if (!this.ready || !w) return;
+    const act = w.actions[w.cfg.inspect || w.cfg.idle];
+    if (!act) return;
+    const dur = act.getClip().duration;
+    act.reset();
+    act.setLoop(THREE.LoopOnce, 1);
+    act.clampWhenFinished = true;
+    act.setEffectiveTimeScale(1);
+    act.setEffectiveWeight(1);
+    act.enabled = true;
+    act.play();
+    w.current = act;
+    w.currentName = 'inspect';
+    this.actionT = 0;
+    this.strikeAt = Infinity;
+    this.struck = true;
+    this.cues = [];
+    this.busy = false; // осмотр можно перебить атакой
+    return dur;
   }
 
   drawStart() {
